@@ -1,0 +1,1320 @@
+"use client";
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  User,
+  Settings,
+  Task,
+  TaskState,
+  TaskMode,
+  TaskCategory,
+  DailyCheckin,
+  Country,
+  Transaction,
+  Withdrawal,
+  LeaderboardEntry,
+  GuildMember,
+  TabId,
+} from "@/types";
+import {
+  initialUser,
+  initialSettings,
+  initialCategories,
+  initialCheckin,
+  initialTasks,
+  initialCountries,
+  initialGuildMembers,
+  initialTransactions,
+  initialWithdrawals,
+  initialReferralStats,
+  initialGlobalLeaderboard,
+  initialCountryLeaderboard,
+} from "@/data/mockData";
+import { copyText, fmtU } from "@/lib/utils";
+
+// v8 supports Christmas Wallet branding
+const STORAGE_KEY = "christmas_wallet_persistent_state_v8";
+const MONETAG_ZONE = process.env.NEXT_PUBLIC_MONETAG_ZONE || "12319636";
+
+function formatTasksList(rawTasks: any[]): Task[] {
+  if (!Array.isArray(rawTasks)) return [];
+  return rawTasks.map((st: any) => {
+    const isRepeatable = st.mode === "ad" || st.mode === "popup";
+    return {
+      id: Number(st.id),
+      title: String(st.title || ""),
+      category: String(st.category || "daily"),
+      reward_usdt: Number(st.reward_usdt) || 0.10,
+      reward_points: Number(st.reward_points) || 5,
+      mode: (st.mode || "link") as TaskMode,
+      state: (isRepeatable ? "available" : (st.user_state || st.state || "available")) as TaskState,
+      url: st.url || undefined,
+      description: st.description || "",
+      max_ads: Number(st.max_ads) || 5,
+      ads_done: Number(st.ads_done) || 0,
+      total_links: Number(st.total_links) || 1,
+      links_done: Number(st.links_done) || 0,
+      links_total: Number(st.total_links || st.links_total) || 1,
+      is_active: st.is_active !== undefined ? Number(st.is_active) : 1,
+    };
+  });
+}
+
+async function playMonetagAd(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  const getShow = () => (window as any)["show_" + MONETAG_ZONE] || (window as any).show_12319636;
+
+  // Wait up to 5 seconds for Monetag SDK to initialize
+  if (typeof getShow() !== "function") {
+    await new Promise<void>((resolve) => {
+      const start = Date.now();
+      const interval = setInterval(() => {
+        if (typeof getShow() === "function" || Date.now() - start > 5000) {
+          clearInterval(interval);
+          resolve();
+        }
+      }, 150);
+    });
+  }
+
+  const showFn = getShow();
+  if (typeof showFn === "function") {
+    try {
+      await showFn();
+      return true;
+    } catch (err) {
+      console.warn("Monetag ad was not completed or closed early:", err);
+      return false;
+    }
+  } else {
+    console.warn("Monetag SDK not ready or blocked by adblocker:", { MONETAG_ZONE, showFn });
+    return false; // Do NOT reward if ad did not show!
+  }
+}
+
+async function playMonetagPopup(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  const getShow = () => (window as any)["show_" + MONETAG_ZONE] || (window as any).show_12319636;
+
+  if (typeof getShow() !== "function") {
+    await new Promise<void>((resolve) => {
+      const start = Date.now();
+      const interval = setInterval(() => {
+        if (typeof getShow() === "function" || Date.now() - start > 5000) {
+          clearInterval(interval);
+          resolve();
+        }
+      }, 150);
+    });
+  }
+
+  const showFn = getShow();
+  if (typeof showFn === "function") {
+    try {
+      await showFn('pop');
+      return true;
+    } catch (err) {
+      console.warn("Monetag popup ad was closed or error:", err);
+      return false;
+    }
+  } else {
+    console.warn("Monetag SDK not ready or blocked by adblocker");
+    return false;
+  }
+}
+
+const ADSGRAM_BLOCK_ID = process.env.NEXT_PUBLIC_ADSGRAM_BLOCK_ID || "";
+
+async function playAdsgramAd(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+
+  // Wait up to 5 seconds for Adsgram SDK to be available
+  if (!(window as any).Adsgram) {
+    await new Promise<void>((resolve) => {
+      const start = Date.now();
+      const interval = setInterval(() => {
+        if ((window as any).Adsgram || Date.now() - start > 5000) {
+          clearInterval(interval);
+          resolve();
+        }
+      }, 150);
+    });
+  }
+
+  const Adsgram = (window as any).Adsgram;
+  if (!Adsgram) {
+    console.warn("Adsgram SDK script not loaded");
+    return false;
+  }
+
+  const blockId = ADSGRAM_BLOCK_ID;
+  if (!blockId) {
+    console.warn("NEXT_PUBLIC_ADSGRAM_BLOCK_ID is empty. Set your Block ID from adsgram.ai in .env");
+    return false;
+  }
+
+  try {
+    const AdController = Adsgram.init({ blockId });
+    const result = await AdController.show();
+    return Boolean(result && result.done !== false);
+  } catch (err) {
+    console.warn("Adsgram ad closed or error:", err);
+    return false;
+  }
+}
+
+export function useWalletState() {
+  // Navigation
+  const [currentTab, setCurrentTab] = useState<TabId>("home");
+
+  // Core Data
+  const [user, setUser] = useState<User>(initialUser);
+  const [settings, setSettings] = useState<Settings>(initialSettings);
+  const [categories] = useState<TaskCategory[]>(initialCategories);
+  const [checkin, setCheckin] = useState<DailyCheckin>(initialCheckin);
+  const [tasks, setTasks] = useState<Task[]>(initialTasks);
+  const [countries, setCountries] = useState<Country[]>(initialCountries);
+  const [guildMembers, setGuildMembers] = useState<GuildMember[]>(initialGuildMembers);
+  const [transactions, setTransactions] = useState<Transaction[]>(initialTransactions);
+  const [withdrawals, setWithdrawals] = useState<Withdrawal[]>(initialWithdrawals);
+  const [referralStats, setReferralStats] = useState(initialReferralStats);
+  const [globalLeaderboard, setGlobalLeaderboard] = useState<LeaderboardEntry[]>(initialGlobalLeaderboard);
+  const [countryLeaderboard, setCountryLeaderboard] = useState<LeaderboardEntry[]>(initialCountryLeaderboard);
+
+  // UI state
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [isBrowserBlocked, setIsBrowserBlocked] = useState<boolean>(false);
+  const [isAuthenticating, setIsAuthenticating] = useState<boolean>(true);
+  const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(false);
+  const [isAdPlaying, setIsAdPlaying] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<{ message: string; type: "ok" | "err" | "" } | null>(null);
+  const [confettiState, setConfettiState] = useState<{ active: boolean; x?: number; y?: number }>({ active: false });
+
+  // Modals state
+  const [visitingTasks, setVisitingTasks] = useState<Record<number, number>>({});
+  const [joiningCountry, setJoiningCountry] = useState<Country | null>(null);
+  const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
+  const [isJoinLoading, setIsJoinLoading] = useState(false);
+
+  const [withdrawReview, setWithdrawReview] = useState<{
+    isOpen: boolean;
+    address: string;
+    amount: number;
+    fee: number;
+    receiveAmount: number;
+    loading: boolean;
+  }>({
+    isOpen: false,
+    address: "",
+    amount: 0,
+    fee: 0,
+    receiveAmount: 0,
+    loading: false,
+  });
+
+  const [isTransactionsModalOpen, setIsTransactionsModalOpen] = useState(false);
+  const [isWithdrawalsModalOpen, setIsWithdrawalsModalOpen] = useState(false);
+  const [alertModal, setAlertModal] = useState<{
+    isOpen: boolean;
+    icon: string;
+    title: string;
+    message: string;
+  }>({
+    isOpen: false,
+    icon: "✅",
+    title: "",
+    message: "",
+  });
+
+  const [mandatoryChannelsModal, setMandatoryChannelsModal] = useState<{
+    isOpen: boolean;
+    channels: Array<{ id: number; title: string; url: string; joinUrl: string }>;
+  }>({
+    isOpen: false,
+    channels: [],
+  });
+
+  // Reference for stable state persistence
+  const stateRef = useRef({ user, checkin, tasks, transactions, withdrawals, referralStats, countries, guildMembers, globalLeaderboard, countryLeaderboard });
+  useEffect(() => {
+    stateRef.current = { user, checkin, tasks, transactions, withdrawals, referralStats, countries, guildMembers, globalLeaderboard, countryLeaderboard };
+  }, [user, checkin, tasks, transactions, withdrawals, referralStats, countries, guildMembers, globalLeaderboard, countryLeaderboard]);
+
+  const savePersistentData = useCallback(
+    (data: {
+      user?: User;
+      checkin?: DailyCheckin;
+      tasks?: Task[];
+      transactions?: Transaction[];
+      withdrawals?: Withdrawal[];
+      referralStats?: typeof referralStats;
+      countries?: Country[];
+      guildMembers?: GuildMember[];
+      globalLeaderboard?: LeaderboardEntry[];
+      countryLeaderboard?: LeaderboardEntry[];
+    }) => {
+      try {
+        const current = {
+          user: data.user || stateRef.current.user,
+          checkin: data.checkin || stateRef.current.checkin,
+          tasks: data.tasks || stateRef.current.tasks,
+          transactions: data.transactions || stateRef.current.transactions,
+          withdrawals: data.withdrawals || stateRef.current.withdrawals,
+          referralStats: data.referralStats || stateRef.current.referralStats,
+          countries: data.countries || stateRef.current.countries,
+          guildMembers: data.guildMembers || stateRef.current.guildMembers,
+          globalLeaderboard: data.globalLeaderboard || stateRef.current.globalLeaderboard,
+          countryLeaderboard: data.countryLeaderboard || stateRef.current.countryLeaderboard,
+        };
+        // Immediately mutate stateRef.current so sequential calls don't overwrite with stale data
+        stateRef.current = { ...stateRef.current, ...current };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+      } catch {}
+    },
+    []
+  );
+
+  // 1. Initial Mount: Load LocalStorage IMMEDIATELY (prevents any reset to 0 on refresh)
+  useEffect(() => {
+    // Check if running inside Telegram Mini App
+    const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
+    let initDataString = tg?.initData || "";
+    if (!initDataString && typeof window !== "undefined" && window.location.hash?.includes("tgWebAppData")) {
+      const hash = window.location.hash.substring(1);
+      const hashParams = new URLSearchParams(hash);
+      const raw = hashParams.get("tgWebAppData");
+      if (raw) initDataString = decodeURIComponent(raw);
+    }
+
+    let savedSession: string | null = null;
+    try {
+      savedSession = localStorage.getItem("cw_session");
+    } catch {}
+
+    // INSTANT STANDALONE BROWSER LOCKDOWN:
+    // If not inside Telegram and no verified session exists, block IMMEDIATELY!
+    if (!initDataString && !savedSession) {
+      setIsBrowserBlocked(true);
+      setIsAuthenticating(false);
+      return;
+    }
+
+    try {
+      const savedHide = localStorage.getItem("cw_hide");
+      if (savedHide === "1") setIsBalanceHidden(true);
+      if (savedSession) setSessionToken(savedSession);
+
+      const cached = localStorage.getItem(STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        // Security: Never grant admin privileges from unverified local cache!
+        if (parsed.user) {
+          setUser({ ...parsed.user, is_admin: false });
+        }
+        if (parsed.settings) setSettings(parsed.settings);
+        if (parsed.checkin) setCheckin(parsed.checkin);
+        if (parsed.tasks && Array.isArray(parsed.tasks)) {
+          const sanitizedTasks = parsed.tasks.map((t: Task) =>
+            t.mode === "ad" || t.mode === "popup" ? { ...t, state: "available" as TaskState } : t
+          );
+          setTasks(sanitizedTasks);
+        }
+        if (parsed.transactions && Array.isArray(parsed.transactions)) setTransactions(parsed.transactions);
+        if (parsed.withdrawals && Array.isArray(parsed.withdrawals)) {
+          const validWd = parsed.withdrawals.filter((w: any) => !String(w.id || "").startsWith("wd-"));
+          setWithdrawals(validWd);
+        }
+        if (parsed.referralStats) setReferralStats(parsed.referralStats);
+        if (parsed.countries && Array.isArray(parsed.countries)) setCountries(parsed.countries);
+        if (parsed.guildMembers && Array.isArray(parsed.guildMembers)) setGuildMembers(parsed.guildMembers);
+        if (parsed.globalLeaderboard && Array.isArray(parsed.globalLeaderboard)) setGlobalLeaderboard(parsed.globalLeaderboard);
+        if (parsed.countryLeaderboard && Array.isArray(parsed.countryLeaderboard)) setCountryLeaderboard(parsed.countryLeaderboard);
+      }
+    } catch {}
+
+    // 2. Telegram Auth & Server Database Synchronization
+    try {
+      tg?.ready?.();
+      tg?.expand?.();
+
+      let tgUser = tg?.initDataUnsafe?.user;
+
+      if (!initDataString && typeof window !== "undefined" && window.location.hash) {
+        const hash = window.location.hash.substring(1);
+        const hashParams = new URLSearchParams(hash);
+        const tgWebAppData = hashParams.get("tgWebAppData");
+        if (tgWebAppData) {
+          initDataString = decodeURIComponent(tgWebAppData);
+          const innerParams = new URLSearchParams(initDataString);
+          const userJson = innerParams.get("user");
+          if (userJson) {
+            try {
+              tgUser = JSON.parse(userJson);
+            } catch {}
+          }
+        }
+      }
+
+      let refParam: string | null = null;
+      if (typeof window !== "undefined") {
+        const urlParams = new URLSearchParams(window.location.search);
+        refParam = urlParams.get("ref") || urlParams.get("startapp") || urlParams.get("tgWebAppStartParam") || null;
+        if (!refParam && (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param) {
+          refParam = (window as any).Telegram.WebApp.initDataUnsafe.start_param;
+        }
+      }
+
+      fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          initData: initDataString || undefined,
+          sessionToken: savedSession || undefined,
+          telegramId: tgUser?.id ? String(tgUser.id) : undefined,
+          username: tgUser?.username || undefined,
+          firstName: tgUser?.first_name || undefined,
+          lastName: tgUser?.last_name || undefined,
+          ref: refParam,
+        }),
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          setIsAuthenticating(false);
+          if (!data.ok && data.requireTelegram) {
+            setIsBrowserBlocked(true);
+            try {
+              localStorage.removeItem("cw_session");
+            } catch {}
+            return;
+          }
+
+          if (data.ok && data.user) {
+            setIsBrowserBlocked(false);
+            setUser(data.user);
+            savePersistentData({
+              user: data.user,
+              referralStats: data.referralStats,
+            });
+
+            if (data.sessionToken) {
+              setSessionToken(data.sessionToken);
+              try {
+                localStorage.setItem("cw_session", data.sessionToken);
+              } catch {}
+            }
+
+            if (data.tasks && Array.isArray(data.tasks)) {
+              const liveTasks = formatTasksList(data.tasks);
+              setTasks(liveTasks);
+              savePersistentData({ tasks: liveTasks });
+            }
+
+            if (data.countries && Array.isArray(data.countries)) {
+              setCountries(data.countries);
+            }
+
+            if (data.guildMembers && Array.isArray(data.guildMembers)) {
+              setGuildMembers(data.guildMembers);
+            }
+
+            if (data.globalLeaderboard && Array.isArray(data.globalLeaderboard)) {
+              setGlobalLeaderboard(data.globalLeaderboard);
+            }
+
+            if (data.countryLeaderboard && Array.isArray(data.countryLeaderboard)) {
+              setCountryLeaderboard(data.countryLeaderboard);
+            }
+
+            if (data.transactions && Array.isArray(data.transactions) && data.transactions.length > 0) {
+              setTransactions((prev) => {
+                const map = new Map();
+                for (const tx of prev) map.set(tx.id, tx);
+                for (const tx of data.transactions) map.set(tx.id, tx);
+                return Array.from(map.values());
+              });
+            }
+
+            if (data.withdrawals && Array.isArray(data.withdrawals)) {
+              setWithdrawals(data.withdrawals);
+            }
+
+            if (data.checkin) {
+              setCheckin((prev) => ({
+                ...prev,
+                streak: data.checkin.streak,
+                completed_days: data.checkin.completed_days,
+                checked_today: data.checkin.checked_today,
+                reward_usdt: data.checkin.reward_usdt || 0.20,
+                day7_reward_usdt: data.checkin.day7_reward_usdt || 2.00,
+                reward_points: data.checkin.reward_points || 5,
+              }));
+            }
+
+            if (data.referralStats) {
+              setReferralStats(data.referralStats);
+            }
+
+            if (data.settings) {
+              setSettings(data.settings);
+            }
+          }
+        })
+        .catch(() => {});
+    } catch {}
+  }, []);
+
+  const showToast = useCallback((message: string, type: "ok" | "err" | "" = "") => {
+    setToastMessage({ message, type });
+    setTimeout(() => {
+      setToastMessage(null);
+    }, 3000);
+  }, []);
+
+  const triggerConfetti = useCallback((x?: number, y?: number) => {
+    setConfettiState({ active: true, x, y });
+  }, []);
+
+  const toggleHideBalance = useCallback(() => {
+    setIsBalanceHidden((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("cw_hide", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const refreshAll = useCallback(() => {
+    showToast("Refreshing...", "ok");
+    let storedSession: string | null = null;
+    try {
+      storedSession = localStorage.getItem("cw_session");
+    } catch {}
+
+    const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
+    const initDataString = tg?.initData || "";
+
+    fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        initData: initDataString || undefined,
+        sessionToken: storedSession || undefined,
+        telegramId: user.telegram_id ? String(user.telegram_id) : undefined,
+      }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!data.ok && data.requireTelegram) {
+          setIsBrowserBlocked(true);
+          return;
+        }
+
+        if (data.ok) {
+          setIsBrowserBlocked(false);
+          if (data.sessionToken) {
+            setSessionToken(data.sessionToken);
+            try {
+              localStorage.setItem("cw_session", data.sessionToken);
+            } catch {}
+          }
+          if (data.user) setUser(data.user);
+          if (data.referralStats) setReferralStats(data.referralStats);
+          if (data.globalLeaderboard) setGlobalLeaderboard(data.globalLeaderboard);
+          if (data.countryLeaderboard) setCountryLeaderboard(data.countryLeaderboard);
+          if (data.transactions && Array.isArray(data.transactions)) {
+            setTransactions(data.transactions);
+          }
+          if (data.tasks && Array.isArray(data.tasks)) {
+            const liveTasks = formatTasksList(data.tasks);
+            setTasks(liveTasks);
+            savePersistentData({ tasks: liveTasks, user: data.user, referralStats: data.referralStats });
+          }
+          if (data.withdrawals && Array.isArray(data.withdrawals)) {
+            setWithdrawals(data.withdrawals);
+          }
+          if (data.countries) setCountries(data.countries);
+          if (data.guildMembers) setGuildMembers(data.guildMembers);
+          showToast("Refreshed", "ok");
+        }
+      })
+      .catch(() => {
+        showToast("Refreshed", "ok");
+      });
+  }, [showToast, savePersistentData, user.telegram_id]);
+
+  // Auto-sync when switching tabs, focusing window, or on 15s interval
+  useEffect(() => {
+    if (isBrowserBlocked) return;
+
+    const syncData = () => {
+      if (isBrowserBlocked) return;
+      let storedSession: string | null = null;
+      try {
+        storedSession = localStorage.getItem("cw_session");
+      } catch {}
+
+      const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
+      const initDataString = tg?.initData || "";
+
+      fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          initData: initDataString || undefined,
+          sessionToken: storedSession || undefined,
+          telegramId: user.telegram_id ? String(user.telegram_id) : undefined,
+        }),
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data.ok && data.requireTelegram) {
+            setIsBrowserBlocked(true);
+            try {
+              localStorage.removeItem("cw_session");
+            } catch {}
+            return;
+          }
+
+          if (data.ok) {
+            setIsBrowserBlocked(false);
+            if (data.sessionToken) {
+              setSessionToken(data.sessionToken);
+              try {
+                localStorage.setItem("cw_session", data.sessionToken);
+              } catch {}
+            }
+            if (data.user) setUser(data.user);
+            if (data.referralStats) setReferralStats(data.referralStats);
+            if (data.globalLeaderboard) setGlobalLeaderboard(data.globalLeaderboard);
+            if (data.countryLeaderboard) setCountryLeaderboard(data.countryLeaderboard);
+            if (data.transactions && Array.isArray(data.transactions)) {
+              setTransactions(data.transactions);
+            }
+            if (data.tasks && Array.isArray(data.tasks)) {
+              const liveTasks = formatTasksList(data.tasks);
+              setTasks(liveTasks);
+            }
+            savePersistentData({
+              user: data.user,
+              referralStats: data.referralStats,
+              globalLeaderboard: data.globalLeaderboard,
+              countryLeaderboard: data.countryLeaderboard,
+            });
+          }
+        })
+        .catch(() => {});
+    };
+
+    syncData();
+
+    const onFocus = () => syncData();
+    window.addEventListener("focus", onFocus);
+    const interval = setInterval(syncData, 15000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      clearInterval(interval);
+    };
+  }, [currentTab, user.telegram_id, isBrowserBlocked, savePersistentData]);
+
+  // 3. Daily Checkin Claim (Strictly once per day, awards dynamic streak USDT + points)
+  const claimCheckin = useCallback(
+    async (e?: React.MouseEvent<HTMLButtonElement>) => {
+      if (checkin.checked_today) {
+        showToast("Already checked in today. Please return tomorrow!", "err");
+        return;
+      }
+
+      let x = typeof window !== "undefined" ? window.innerWidth / 2 : 200;
+      let y = typeof window !== "undefined" ? window.innerHeight / 2 : 300;
+      if (e?.currentTarget) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        x = rect.left + rect.width / 2;
+        y = rect.top + rect.height / 2;
+      }
+
+      const nextDays = (checkin.completed_days % 7) + 1;
+      const isDay7 = nextDays === 7;
+      const dailyReward = checkin.reward_usdt || 0.20;
+      const extraStreakBonus = isDay7 ? (checkin.day7_reward_usdt !== undefined ? checkin.day7_reward_usdt : 2.00) : 0;
+      const totalRewardAmount = Number((dailyReward + extraStreakBonus).toFixed(2));
+      const rewardPoints = checkin.reward_points || 5;
+
+      try {
+        const res = await fetch("/api/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "checkin",
+            userId: user.id,
+            telegramId: user.telegram_id,
+            sessionToken,
+            data: { rewardUsdt: totalRewardAmount, rewardPoints },
+          }),
+        });
+        const data = await res.json();
+
+        if (!res.ok || !data.ok) {
+          if (data.requireMandatoryChannels || data.requireMandatoryChannel) {
+            // Update tasks so left channels immediately unlock back from 'done' to 'available'
+            if (data.tasks) {
+              const liveTasks = formatTasksList(data.tasks);
+              setTasks(liveTasks);
+              savePersistentData({ tasks: liveTasks });
+            }
+            // Show interactive modal listing all missing channels with direct join links
+            setMandatoryChannelsModal({
+              isOpen: true,
+              channels: data.missingChannels || (data.mandatoryUrl ? [{
+                id: data.mandatoryTaskId || 107,
+                title: data.mandatoryTitle || "Official Channel",
+                url: data.mandatoryUrl,
+                joinUrl: data.mandatoryUrl.startsWith("@") ? `https://t.me/${data.mandatoryUrl.replace("@", "")}` : data.mandatoryUrl,
+              }] : []),
+            });
+          } else {
+            showToast(data.error || "Failed to claim check-in", "err");
+          }
+          return;
+        }
+
+        // Successfully claimed & verified in mandatory channels
+        setMandatoryChannelsModal({ isOpen: false, channels: [] });
+        if (data.tasks) {
+          const liveTasks = formatTasksList(data.tasks);
+          setTasks(liveTasks);
+          savePersistentData({ tasks: liveTasks });
+        }
+        if (data.countries) setCountries(data.countries);
+        if (data.guildMembers) setGuildMembers(data.guildMembers);
+
+        const newUser: User = data.user || {
+          ...user,
+          balance_usdt: Number((user.balance_usdt + totalRewardAmount).toFixed(2)),
+          country: user.country
+            ? { ...user.country, points: user.country.points + rewardPoints }
+            : null,
+        };
+
+        const newCheckin: DailyCheckin = {
+          ...checkin,
+          checked_today: true,
+          completed_days: data.result?.nextDays || nextDays,
+          streak: data.result?.nextStreak || (checkin.streak + 1),
+          reward_points: rewardPoints,
+        };
+
+        const txList: Transaction[] = [
+          {
+            id: `tx-${Date.now()}`,
+            type: "checkin_reward",
+            amount_usdt: dailyReward,
+            description: `Day ${nextDays} Daily Check-in`,
+            created_at: new Date().toISOString(),
+          },
+        ];
+
+        if (isDay7 && extraStreakBonus > 0) {
+          txList.unshift({
+            id: `tx-${Date.now() + 1}`,
+            type: "checkin_reward",
+            amount_usdt: extraStreakBonus,
+            description: `🔥 7-Day Streak Completion Extra Bonus`,
+            created_at: new Date().toISOString(),
+          });
+        }
+
+        const newTransactions = data.transactions && Array.isArray(data.transactions)
+          ? data.transactions
+          : [...txList, ...transactions];
+
+        setUser(newUser);
+        setCheckin(newCheckin);
+        setTransactions(newTransactions);
+        if (data.referralStats) setReferralStats(data.referralStats);
+        if (data.globalLeaderboard) setGlobalLeaderboard(data.globalLeaderboard);
+        if (data.countryLeaderboard) setCountryLeaderboard(data.countryLeaderboard);
+
+        savePersistentData({
+          user: newUser,
+          checkin: newCheckin,
+          transactions: newTransactions,
+          referralStats: data.referralStats,
+          globalLeaderboard: data.globalLeaderboard,
+          countryLeaderboard: data.countryLeaderboard,
+        });
+
+        triggerConfetti(x, y);
+        if (isDay7) {
+          showToast(`🎉 7-Day Streak Complete! +$${dailyReward.toFixed(2)} Daily + $${extraStreakBonus.toFixed(2)} Extra Bonus!`, "ok");
+        } else {
+          showToast(`+${fmtU(dailyReward)} USDT & +${rewardPoints} pts earned!`, "ok");
+        }
+      } catch (err: any) {
+        showToast("Network error verifying check-in", "err");
+      }
+    },
+    [checkin, user, transactions, sessionToken, savePersistentData, triggerConfetti, showToast, setAlertModal, setCurrentTab]
+  );
+
+  // 4. Task Action Handler (Awards reward + 5 points per task completion)
+  const handleTaskAction = useCallback(
+    (task: Task, e: React.MouseEvent<HTMLButtonElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const rewardPoints = 5; // Exactly 5 points for every task
+
+      if (task.mode === "ad" || task.mode === "popup") {
+        if (isAdPlaying) return;
+
+        setIsAdPlaying(true);
+        showToast(task.mode === "popup" ? "Opening sponsor offer..." : "Opening sponsored video ad...", "");
+
+        // Execute Adsgram (if Block ID configured) or Monetag Rewarded Video / Popup
+        const playPromise = task.mode === "popup"
+          ? playMonetagPopup()
+          : (ADSGRAM_BLOCK_ID ? playAdsgramAd() : playMonetagAd());
+
+        playPromise
+          .then((completed) => {
+            setIsAdPlaying(false);
+
+            if (!completed) {
+              showToast("Ad/offer was not completed — finish it to earn.", "err");
+              return;
+            }
+
+            // Call server to award verified ad task
+            fetch("/api/action", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "task",
+                userId: user.id,
+                telegramId: user.telegram_id,
+                sessionToken,
+                data: {
+                  taskId: task.id,
+                  isAd: true,
+                },
+              }),
+            })
+              .then((r) => r.json())
+              .then((res) => {
+                if (res.ok) {
+                  const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
+                  if (res.user) setUser(res.user);
+                  if (res.tasks) setTasks(liveTasks);
+                  if (res.transactions) setTransactions(res.transactions);
+                  if (res.countries) setCountries(res.countries);
+                  if (res.guildMembers) setGuildMembers(res.guildMembers);
+
+                  savePersistentData({
+                    user: res.user,
+                    tasks: liveTasks,
+                    transactions: res.transactions,
+                  });
+
+                  triggerConfetti(x, y);
+                  showToast(`+${fmtU(task.reward_usdt)} USDT & +5 pts earned!`, "ok");
+                } else {
+                  showToast(res.error || "Failed to reward ad.", "err");
+                }
+              })
+              .catch(() => {
+                showToast("Network error rewarding ad.", "err");
+              });
+          })
+          .catch(() => {
+            setIsAdPlaying(false);
+            showToast("Failed to load ad. Please try again.", "err");
+          });
+
+        return;
+      }
+
+      if (task.mode === "join") {
+        if (task.state === "pending") {
+          showToast("Verifying channel membership...", "");
+          fetch("/api/action", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "verify_telegram_join",
+              userId: user.id,
+              telegramId: user.telegram_id,
+              sessionToken,
+              data: {
+                taskId: task.id,
+                channel: task.url,
+              },
+            }),
+          })
+            .then((r) => r.json())
+            .then((res) => {
+              if (!res.ok) {
+                showToast(res.error || "You haven't joined this channel yet! Please join first.", "err");
+                return;
+              }
+
+              if (res.user) setUser(res.user);
+              const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
+              if (res.tasks) setTasks(liveTasks);
+              if (res.transactions) setTransactions(res.transactions);
+              if (res.countries) setCountries(res.countries);
+              if (res.guildMembers) setGuildMembers(res.guildMembers);
+              if (res.referralStats) setReferralStats(res.referralStats);
+              if (res.globalLeaderboard) setGlobalLeaderboard(res.globalLeaderboard);
+              if (res.countryLeaderboard) setCountryLeaderboard(res.countryLeaderboard);
+
+              savePersistentData({
+                user: res.user,
+                tasks: liveTasks,
+                transactions: res.transactions,
+                referralStats: res.referralStats,
+                globalLeaderboard: res.globalLeaderboard,
+                countryLeaderboard: res.countryLeaderboard,
+              });
+
+              triggerConfetti(x, y);
+              showToast(`+${fmtU(task.reward_usdt)} USDT & +${task.reward_points || 5} pts earned!`, "ok");
+            })
+            .catch(() => {
+              showToast("Error checking membership. Please try again.", "err");
+            });
+        } else {
+          // First tap: Open the Telegram link
+          const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
+          let targetUrl = task.url || "";
+          if (targetUrl.startsWith("@")) {
+            targetUrl = `https://t.me/${targetUrl.substring(1)}`;
+          }
+          if (tg?.openTelegramLink && targetUrl.includes("t.me/")) {
+            tg.openTelegramLink(targetUrl);
+          } else if (tg?.openLink && targetUrl.startsWith("http")) {
+            tg.openLink(targetUrl);
+          } else if (targetUrl && typeof window !== "undefined") {
+            window.open(targetUrl, "_blank");
+          }
+
+          const updatedTasks: Task[] = tasks.map((t) =>
+            t.id === task.id ? { ...t, state: "pending" as TaskState } : t
+          );
+          setTasks(updatedTasks);
+          savePersistentData({ tasks: updatedTasks });
+          showToast("Join the channel, then tap Verify", "");
+        }
+        return;
+      }
+
+      if (task.mode === "guild" || task.id === 104) {
+        if (task.state === "done") {
+          showToast("Country Guild reward already claimed!", "ok");
+          return;
+        }
+
+        // If user hasn't joined any country yet, redirect them to Country page
+        if (!user.country) {
+          setCurrentTab("country");
+          setIsJoinModalOpen(true);
+          showToast("Please select and join your country guild to unlock +0.50 USDT!", "");
+          return;
+        }
+
+        // User is already a member of a country! Claim reward from server
+        showToast("Claiming guild reward...", "");
+        fetch("/api/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "task",
+            userId: user.id,
+            telegramId: user.telegram_id,
+            sessionToken,
+            data: {
+              taskId: task.id,
+            },
+          }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            if (res.ok) {
+              if (res.user) setUser(res.user);
+              const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
+              if (res.tasks) setTasks(liveTasks);
+              if (res.transactions) setTransactions(res.transactions);
+              if (res.countries) setCountries(res.countries);
+              if (res.guildMembers) setGuildMembers(res.guildMembers);
+              if (res.referralStats) setReferralStats(res.referralStats);
+              if (res.globalLeaderboard) setGlobalLeaderboard(res.globalLeaderboard);
+              if (res.countryLeaderboard) setCountryLeaderboard(res.countryLeaderboard);
+
+              savePersistentData({
+                user: res.user,
+                tasks: liveTasks,
+                transactions: res.transactions,
+                referralStats: res.referralStats,
+                globalLeaderboard: res.globalLeaderboard,
+                countryLeaderboard: res.countryLeaderboard,
+              });
+
+              triggerConfetti(x, y);
+              showToast(`🎉 Country Guild Reward Claimed! +${fmtU(task.reward_usdt || 0.50)} USDT & +${task.reward_points || 5} pts!`, "ok");
+            } else {
+              showToast(res.error || "Failed to claim reward.", "err");
+            }
+          })
+          .catch(() => {
+            showToast("Network error claiming reward.", "err");
+          });
+
+        return;
+      }
+
+      if (task.mode === "link") {
+        if (task.state === "done") {
+          showToast("Task reward already claimed!", "ok");
+          return;
+        }
+        if (visitingTasks[task.id] !== undefined) return;
+
+        // 1. Open the target link
+        if (task.url && typeof window !== "undefined") {
+          const tg = (window as any).Telegram?.WebApp;
+          if (tg?.openTelegramLink && task.url.includes("t.me/")) {
+            tg.openTelegramLink(task.url);
+          } else if (tg?.openLink && task.url.startsWith("http")) {
+            tg.openLink(task.url);
+          } else {
+            window.open(task.url, "_blank");
+          }
+        }
+
+        // 2. Start 3-second countdown (wait 2-3 sec, then give reward)
+        const DURATION = 3;
+        setVisitingTasks((prev) => ({ ...prev, [task.id]: DURATION }));
+        showToast("Visiting link... verifying in 3 sec", "");
+
+        let remaining = DURATION;
+        const timer = setInterval(() => {
+          remaining -= 1;
+          if (remaining > 0) {
+            setVisitingTasks((prev) => ({ ...prev, [task.id]: remaining }));
+          } else {
+            clearInterval(timer);
+            setVisitingTasks((prev) => {
+              const next = { ...prev };
+              delete next[task.id];
+              return next;
+            });
+
+            // Call server to award verified task
+            fetch("/api/action", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "task",
+                userId: user.id,
+                telegramId: user.telegram_id,
+                sessionToken,
+                data: {
+                  taskId: task.id,
+                },
+              }),
+            })
+              .then((r) => r.json())
+              .then((res) => {
+                if (res.ok) {
+                  const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
+                  if (res.user) setUser(res.user);
+                  if (res.tasks) setTasks(liveTasks);
+                  if (res.transactions) setTransactions(res.transactions);
+                  if (res.countries) setCountries(res.countries);
+                  if (res.guildMembers) setGuildMembers(res.guildMembers);
+
+                  savePersistentData({
+                    user: res.user,
+                    tasks: liveTasks,
+                    transactions: res.transactions,
+                  });
+
+                  triggerConfetti(x, y);
+                  showToast(`🎉 +${fmtU(task.reward_usdt)} USDT & +${task.reward_points || 5} pts claimed!`, "ok");
+                } else {
+                  showToast(res.error || "Failed to claim task reward.", "err");
+                }
+              })
+              .catch(() => {
+                showToast("Network error completing task.", "err");
+              });
+          }
+        }, 1000);
+
+        return;
+      }
+
+      if (task.mode === "referral") {
+        setCurrentTab("refer");
+        return;
+      }
+
+      // Default fallback task completion
+      const updatedTasks: Task[] = tasks.map((t) => (t.id === task.id ? { ...t, state: "done" as TaskState } : t));
+      const newUser: User = {
+        ...user,
+        balance_usdt: Number((user.balance_usdt + task.reward_usdt).toFixed(2)),
+        country: user.country
+          ? { ...user.country, points: user.country.points + rewardPoints }
+          : null,
+      };
+      const newTx: Transaction = {
+        id: `tx-${Date.now()}`,
+        type: "task_reward",
+        amount_usdt: task.reward_usdt,
+        description: task.title,
+        created_at: new Date().toISOString(),
+      };
+      const newTransactions = [newTx, ...transactions];
+
+      setTasks(updatedTasks);
+      setUser(newUser);
+      setTransactions(newTransactions);
+
+      savePersistentData({
+        tasks: updatedTasks,
+        user: newUser,
+        transactions: newTransactions,
+      });
+
+      triggerConfetti(x, y);
+      showToast(`+${fmtU(task.reward_usdt)} USDT & +5 pts earned!`, "ok");
+    },
+    [tasks, user, transactions, sessionToken, visitingTasks, savePersistentData, triggerConfetti, showToast]
+  );
+
+  // 5. Country Guild Joining (starts at 0 extra demo points)
+  const openJoinCountryModal = useCallback((country: Country) => {
+    setJoiningCountry(country);
+    setIsJoinModalOpen(true);
+  }, []);
+
+  const confirmJoinCountry = useCallback(
+    (country: Country) => {
+      setIsJoinLoading(true);
+
+      fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "join_country",
+          userId: user.id,
+          telegramId: user.telegram_id,
+          sessionToken,
+          data: { code: country.code, name: country.name },
+        }),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          setIsJoinLoading(false);
+          setIsJoinModalOpen(false);
+
+          if (res.ok) {
+            const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
+            if (res.user) setUser(res.user);
+            if (res.countries) setCountries(res.countries);
+            if (res.guildMembers) setGuildMembers(res.guildMembers);
+            if (res.tasks) setTasks(liveTasks);
+            if (res.transactions) setTransactions(res.transactions);
+            if (res.referralStats) setReferralStats(res.referralStats);
+            if (res.globalLeaderboard) setGlobalLeaderboard(res.globalLeaderboard);
+            if (res.countryLeaderboard) setCountryLeaderboard(res.countryLeaderboard);
+
+            savePersistentData({
+              user: res.user,
+              countries: res.countries,
+              tasks: liveTasks,
+              transactions: res.transactions,
+              referralStats: res.referralStats,
+              globalLeaderboard: res.globalLeaderboard,
+              countryLeaderboard: res.countryLeaderboard,
+            });
+
+            triggerConfetti();
+            showToast(`Welcome to ${country.name}! 🎉 Go to Tasks to claim your +0.50 USDT Guild Reward!`, "ok");
+          } else {
+            showToast(res.error || "Failed to join country.", "err");
+          }
+        })
+        .catch(() => {
+          setIsJoinLoading(false);
+          showToast("Network error joining country.", "err");
+        });
+    },
+    [user, sessionToken, savePersistentData, triggerConfetti, showToast]
+  );
+
+  // 6. Referral Sharing with Official Bot URL
+  const handleCopyReferralLink = useCallback(async () => {
+    const link = user.referral_link || (user.telegram_id ? `https://t.me/ChristmasWalletBot?start=ref_${user.telegram_id}` : "https://t.me/ChristmasWalletBot");
+    await copyText(link);
+    showToast("Referral link copied!", "ok");
+  }, [user.referral_link, user.telegram_id, showToast]);
+
+  const handleShareTelegram = useCallback(() => {
+    const link = user.referral_link || (user.telegram_id ? `https://t.me/ChristmasWalletBot?start=ref_${user.telegram_id}` : "https://t.me/ChristmasWalletBot");
+    const text = "Join CHRISTMAS WALLET, pick your country and earn USDT! 👑";
+    const url = `https://t.me/share/url?url=${encodeURIComponent(
+      link
+    )}&text=${encodeURIComponent(text)}`;
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank");
+    }
+  }, [user.referral_link, user.telegram_id]);
+
+  const handleNativeShare = useCallback(() => {
+    const link = user.referral_link || (user.telegram_id ? `https://t.me/ChristmasWalletBot?start=ref_${user.telegram_id}` : "https://t.me/ChristmasWalletBot");
+    if (typeof navigator !== "undefined" && navigator.share) {
+      navigator
+        .share({
+          title: "CHRISTMAS WALLET",
+          url: link,
+        })
+        .catch(() => handleShareTelegram());
+    } else {
+      handleShareTelegram();
+    }
+  }, [user.referral_link, user.telegram_id, handleShareTelegram]);
+
+  // 7. Withdrawal Review & Submit (Recorded in database)
+  const handleRequestWithdraw = useCallback(
+    (address: string, amount: number, fee: number) => {
+      setWithdrawReview({
+        isOpen: true,
+        address,
+        amount,
+        fee,
+        receiveAmount: Math.max(0, Number((amount - fee).toFixed(2))),
+        loading: false,
+      });
+    },
+    []
+  );
+
+  const handleConfirmWithdraw = useCallback(() => {
+    setWithdrawReview((prev) => ({ ...prev, loading: true }));
+
+    setTimeout(() => {
+      const { amount, receiveAmount, address } = withdrawReview;
+
+      const minWd = settings.min_withdraw || 15.0;
+      if (amount < minWd) {
+        setWithdrawReview((prev) => ({ ...prev, isOpen: false, loading: false }));
+        showToast(`Minimum withdrawal is ${minWd.toFixed(2)} USDT`, "err");
+        return;
+      }
+
+      // Sync directly to SQLite database
+      fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "withdraw",
+          userId: user.id,
+          telegramId: user.telegram_id,
+          sessionToken,
+          data: { wallet: address },
+        }),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          if (res.ok) {
+            const updatedUser = res.user || { ...user, balance_usdt: 0 };
+            const updatedWd = res.withdrawals || withdrawals;
+            const updatedTx = res.transactions || transactions;
+
+            setUser(updatedUser);
+            setWithdrawals(updatedWd);
+            setTransactions(updatedTx);
+
+            savePersistentData({
+              user: updatedUser,
+              withdrawals: updatedWd,
+              transactions: updatedTx,
+            });
+
+            setWithdrawReview((prev) => ({ ...prev, isOpen: false, loading: false }));
+            triggerConfetti();
+
+            setAlertModal({
+              isOpen: true,
+              icon: "⏳",
+              title: "Withdrawal processing",
+              message: `${fmtU(receiveAmount)} USDT is on its way to your Trust Wallet. You'll receive a Telegram notification when sent.`,
+            });
+          } else {
+            setWithdrawReview((prev) => ({ ...prev, isOpen: false, loading: false }));
+            showToast(res.error || "Withdrawal failed", "err");
+          }
+        })
+        .catch((err) => {
+          setWithdrawReview((prev) => ({ ...prev, isOpen: false, loading: false }));
+          showToast(err.message || "Network error", "err");
+        });
+    }, 500);
+  }, [withdrawReview, user, withdrawals, transactions, sessionToken, savePersistentData, triggerConfetti, showToast]);
+
+  return {
+    currentTab,
+    setCurrentTab,
+    user,
+    settings,
+    setSettings,
+    categories,
+    checkin,
+    tasks,
+    countries,
+    guildMembers,
+    transactions,
+    withdrawals,
+    referralStats,
+    globalLeaderboard,
+    countryLeaderboard,
+    isBalanceHidden,
+    isAdPlaying,
+    visitingTasks,
+    toastMessage,
+    confettiState,
+    joiningCountry,
+    isJoinModalOpen,
+    isJoinLoading,
+    withdrawReview,
+    isTransactionsModalOpen,
+    isWithdrawalsModalOpen,
+    isBrowserBlocked,
+    isAuthenticating,
+    sessionToken,
+    alertModal,
+    mandatoryChannelsModal,
+    setMandatoryChannelsModal,
+    setConfettiState,
+    setIsJoinModalOpen,
+    setWithdrawReview,
+    setIsTransactionsModalOpen,
+    setIsWithdrawalsModalOpen,
+    setAlertModal,
+    showToast,
+    triggerConfetti,
+    toggleHideBalance,
+    refreshAll,
+    claimCheckin,
+    handleTaskAction,
+    openJoinCountryModal,
+    confirmJoinCountry,
+    handleCopyReferralLink,
+    handleShareTelegram,
+    handleNativeShare,
+    handleRequestWithdraw,
+    handleConfirmWithdraw,
+  };
+}

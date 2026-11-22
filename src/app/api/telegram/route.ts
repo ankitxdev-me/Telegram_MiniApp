@@ -1,0 +1,285 @@
+import { NextResponse } from "next/server";
+import { sqliteDB, isAdminTelegramId } from "@/lib/sqlite";
+import { syncUserToSupabase } from "@/lib/supabaseSync";
+
+export const dynamic = "force-dynamic";
+
+const BOT_TOKEN = "8655825920:AAEmnVbajA4Z3rgVpWp0HgNUTrIFN-HVrVI";
+const X_HANDLE_URL = "https://x.com/PresentsAirdrop";
+const YOUTUBE_URL = "https://youtube.com/@thefoundereffect?si=BlNHpBZwOvo5KsrG";
+const TELEGRAM_CHANNEL_URL = "https://t.me/officialAirdropPro";
+
+function getBaseUrl(req: Request): string {
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "localhost:3000";
+  const proto = req.headers.get("x-forwarded-proto") || "https";
+  return process.env.NEXT_PUBLIC_APP_URL || `${proto}://${host}`;
+}
+
+async function callTelegram(method: string, payload: any) {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { ok: false, error: err.message };
+  }
+}
+
+function escapeHtml(str: string) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+// GET /api/telegram: Status or configure webhook
+export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const action = searchParams.get("action");
+  const baseUrl = getBaseUrl(req);
+
+  if (action === "setWebhook") {
+    const webhookUrl = `${baseUrl}/api/telegram`;
+    const res = await callTelegram("setWebhook", { url: webhookUrl });
+    return NextResponse.json({ ok: res.ok, webhookUrl, telegram: res });
+  }
+
+  const webhookInfo = await callTelegram("getWebhookInfo", {});
+  return NextResponse.json({
+    status: "Telegram Webhook Endpoint Ready",
+    currentWebhook: webhookInfo?.result || null,
+    baseUrl,
+  });
+}
+
+// POST /api/telegram: Incoming Telegram webhook events
+export async function POST(req: Request) {
+  try {
+    const update = await req.json();
+
+    if (!update || !update.message) {
+      return NextResponse.json({ ok: true });
+    }
+
+    const msg = update.message;
+    const text: string = (msg.text || msg.caption || "").trim();
+    const chatId = msg.chat.id;
+    const from = msg.from;
+    const photo = msg.photo;
+    const replyMsg = msg.reply_to_message;
+
+    if (!from || !from.id) {
+      return NextResponse.json({ ok: true });
+    }
+
+    const appUrl = getBaseUrl(req);
+
+    // Broadcast Command (Admin Only) - supports text, photo with caption, or replying to photo/text
+    if (text.startsWith("/broadcast") || text.startsWith("/bc")) {
+      if (!isAdminTelegramId(from.id)) {
+        await callTelegram("sendMessage", {
+          chat_id: chatId,
+          text: "⛔ <b>Unauthorized:</b> You do not have administrator permissions to broadcast.",
+          parse_mode: "HTML",
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      let photoFileId: string | null = null;
+      let broadcastContent = "";
+
+      // Direct photo upload with /broadcast caption
+      if (photo && Array.isArray(photo) && photo.length > 0) {
+        photoFileId = photo[photo.length - 1].file_id;
+        broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim();
+      }
+      // Reply to a message (photo or text)
+      else if (replyMsg) {
+        if (replyMsg.photo && Array.isArray(replyMsg.photo) && replyMsg.photo.length > 0) {
+          photoFileId = replyMsg.photo[replyMsg.photo.length - 1].file_id;
+          broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim() || replyMsg.caption || "";
+        } else if (replyMsg.text) {
+          broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim() || replyMsg.text;
+        }
+      }
+      // Plain text command: /broadcast <text>
+      else {
+        broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim();
+      }
+
+      if (!broadcastContent && !photoFileId) {
+        const usageHelp =
+          `📢 <b>How to Broadcast via Bot:</b>\n\n` +
+          `1️⃣ <b>Photo with Caption:</b>\nSend any photo and write in the caption:\n<code>/broadcast 🎁 Your text here</code>\n\n` +
+          `2️⃣ <b>Reply to Message:</b>\nReply to any photo or message with:\n<code>/broadcast</code> (or <code>/broadcast New Caption</code>)\n\n` +
+          `3️⃣ <b>Text Announcement:</b>\nType:\n<code>/broadcast 🎁 Your message here</code>\n\n` +
+          `<i>💡 Tip: HTML tags like &lt;b&gt;, &lt;i&gt;, and &lt;a href="..."&gt; are supported.</i>`;
+
+        await callTelegram("sendMessage", {
+          chat_id: chatId,
+          text: usageHelp,
+          parse_mode: "HTML",
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      const userIds = sqliteDB.getAllTelegramIds();
+
+      await callTelegram("sendMessage", {
+        chat_id: chatId,
+        text: `⏳ <b>Broadcast initiated!</b>\n\n👥 Recipient count: <b>${userIds.length} users</b>\n📝 Format: <b>${photoFileId ? "📸 Photo + Caption" : "💬 Text Message"}</b>\n\nPlease wait while delivering...`,
+        parse_mode: "HTML",
+      });
+
+      const appBtn = {
+        inline_keyboard: [
+          [
+            {
+              text: "🚀 Open Christmas Wallet",
+              web_app: { url: appUrl },
+            },
+          ],
+        ],
+      };
+
+      let sent = 0;
+      let failed = 0;
+
+      for (const tid of userIds) {
+        try {
+          let res;
+          if (photoFileId) {
+            res = await callTelegram("sendPhoto", {
+              chat_id: tid,
+              photo: photoFileId,
+              caption: broadcastContent || undefined,
+              parse_mode: "HTML",
+              reply_markup: appBtn,
+            });
+          } else {
+            res = await callTelegram("sendMessage", {
+              chat_id: tid,
+              text: broadcastContent,
+              parse_mode: "HTML",
+              reply_markup: appBtn,
+            });
+          }
+
+          if (res && res.ok) {
+            sent++;
+          } else {
+            failed++;
+          }
+        } catch {
+          failed++;
+        }
+        await new Promise((r) => setTimeout(r, 35));
+      }
+
+      await callTelegram("sendMessage", {
+        chat_id: chatId,
+        text: `✅ <b>Broadcast Completed!</b>\n\n📤 Successfully Sent: <b>${sent}</b>\n❌ Failed / Blocked: <b>${failed}</b>\n👥 Total Users: <b>${userIds.length}</b>`,
+        parse_mode: "HTML",
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (text.startsWith("/start")) {
+      const parts = text.split(" ");
+      const ref = parts.length > 1 && parts[1].startsWith("ref_") ? parts[1].replace("ref_", "") : (parts[1] || null);
+
+      // Authenticate or register in SQLite database
+      const { user } = sqliteDB.authenticateOrRegister(String(from.id), {
+        username: from.username,
+        first_name: from.first_name,
+        last_name: from.last_name,
+        ref: ref || undefined,
+      });
+
+      if (user) {
+        syncUserToSupabase(user).catch(() => {});
+      }
+
+      const refStats = sqliteDB.getReferralStats(user.id);
+      const sysSettings = sqliteDB.getSystemSettings();
+      const welcomeBonus = (Number(sysSettings.welcome_bonus_usdt) || 2.0).toFixed(2);
+      const prizePool = Number(sysSettings.prize_pool_usdt || 50000).toLocaleString();
+      const minWithdraw = (Number(sysSettings.min_withdraw) || 15.0).toFixed(2);
+      const refReward = (Number(sysSettings.referral_reward_usdt) || 0.5).toFixed(2);
+
+      const welcomeText =
+        `🎄 <b>Welcome to Christmas Wallet, ${escapeHtml(from.first_name || "User")}!</b> 🎅\n\n` +
+        `🎁 <b>You received a ${welcomeBonus} USDT Welcome Bonus!</b>\n` +
+        `🏆 <b>Grand Prize Pool: ${prizePool} USDT Giveaway</b>\n\n` +
+        `Earn real USDT rewards daily, represent your country in the global battle, and withdraw directly to your BEP20 crypto wallet!\n\n` +
+        `🌟 <b>Ways to Earn & Win:</b>\n` +
+        `• 🌍 <b>Country Guild Battle:</b> Lead your country to #1 on the leaderboard for massive prize pool shares!\n` +
+        `• ⚡ <b>Daily Quests & Streaks:</b> Earn free USDT & Country Points every day.\n` +
+        `• 👥 <b>Invite Friends:</b> Earn <b>+${refReward} USDT</b> for every active friend.\n` +
+        `• 💎 <b>Instant Withdrawal:</b> Cash out to your BEP-20 Trust Wallet / MetaMask (Min: ${minWithdraw} USDT)!\n\n` +
+        `━━━━━━━━━━━━━━━━━━━━━\n` +
+        `💰 <b>Your Balance:</b> ${(Number(user.balance_usdt) || Number(welcomeBonus)).toFixed(2)} USDT\n` +
+        `👥 <b>Your Referrals:</b> ${refStats.referral_count}\n` +
+        `━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👇 <i>Tap <b>Open Christmas Wallet</b> below to start claiming your rewards!</i>`;
+
+      const keyboard = {
+        inline_keyboard: [
+          [
+            {
+              text: "🚀 Open Christmas Wallet",
+              web_app: { url: appUrl },
+            },
+          ],
+          [
+            {
+              text: "📢 Official Channel",
+              url: TELEGRAM_CHANNEL_URL,
+            },
+            {
+              text: "🐦 Follow on X",
+              url: X_HANDLE_URL,
+            },
+          ],
+          [
+            {
+              text: "▶️ YouTube",
+              url: YOUTUBE_URL,
+            },
+          ],
+        ],
+      };
+
+      await callTelegram("sendMessage", {
+        chat_id: chatId,
+        text: welcomeText,
+        parse_mode: "HTML",
+        reply_markup: keyboard,
+      });
+
+      // Also ensure Menu Button is configured
+      await callTelegram("setChatMenuButton", {
+        chat_id: chatId,
+        menu_button: {
+          type: "web_app",
+          text: "Open App",
+          web_app: { url: appUrl },
+        },
+      });
+    } else if (text.startsWith("/help")) {
+      await callTelegram("sendMessage", {
+        chat_id: chatId,
+        text: `Need help? Tap <b>Open App</b> at the bottom left to launch the Mini App or contact support.`,
+        parse_mode: "HTML",
+      });
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err: any) {
+    console.error("[TELEGRAM WEBHOOK ERROR]", err);
+    return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
+  }
+}
