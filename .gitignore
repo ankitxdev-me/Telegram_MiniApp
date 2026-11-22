@@ -13,11 +13,12 @@ build/
 dist/
 
 # Local databases & runtimes
-data/
+/data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
 *.db
+!src/data/
 
 # Executables & binaries
 *.exe
