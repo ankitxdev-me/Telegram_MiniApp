@@ -74,7 +74,17 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
 
   // Broadcast Message State
   const [broadcastText, setBroadcastText] = useState("");
+  const [broadcastPhotoUrl, setBroadcastPhotoUrl] = useState("");
+  const [broadcastRecipients, setBroadcastRecipients] = useState<number | null>(null);
   const [isBroadcasting, setIsBroadcasting] = useState(false);
+
+  // Master Admin Core Security Gate State
+  const [masterCodeInput, setMasterCodeInput] = useState("");
+  const [isMasterUnlocked, setIsMasterUnlocked] = useState(false);
+  const [isCheckingMasterLock, setIsCheckingMasterLock] = useState(true);
+  const [isVerifyingCode, setIsVerifyingCode] = useState(false);
+  const [masterCodeError, setMasterCodeError] = useState("");
+  const [showCode, setShowCode] = useState(false);
 
   const showToast = (msg: string, type: "success" | "error" = "success") => {
     setToast({ msg, type });
@@ -90,10 +100,85 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     if (sessionToken) headers["x-session-token"] = sessionToken;
     if (initDataString) headers["x-telegram-init-data"] = initDataString;
     try {
-      const storedKey = localStorage.getItem("cw_admin_key");
+      const storedKey = localStorage.getItem("cw_admin_key") || localStorage.getItem("cw_master_admin_code");
       if (storedKey) headers["x-admin-key"] = storedKey;
     } catch {}
     return headers;
+  };
+
+  // Check stored Master Admin Code on initial mount
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("cw_admin_key") || localStorage.getItem("cw_master_admin_code");
+      if (stored) {
+        fetch("/api/admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "verify_master_code", code: stored }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            if (res.ok) {
+              setIsMasterUnlocked(true);
+            } else {
+              localStorage.removeItem("cw_admin_key");
+              localStorage.removeItem("cw_master_admin_code");
+              setIsMasterUnlocked(false);
+            }
+          })
+          .catch(() => setIsMasterUnlocked(false))
+          .finally(() => setIsCheckingMasterLock(false));
+      } else {
+        setIsCheckingMasterLock(false);
+        setIsMasterUnlocked(false);
+      }
+    } catch {
+      setIsCheckingMasterLock(false);
+      setIsMasterUnlocked(false);
+    }
+  }, []);
+
+  // Handle Master Admin Code verification
+  const handleVerifyMasterCode = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const clean = masterCodeInput.trim();
+    if (!clean) {
+      setMasterCodeError("Please enter the Master Admin Code");
+      return;
+    }
+    setIsVerifyingCode(true);
+    setMasterCodeError("");
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify_master_code", code: clean }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        throw new Error(data.error || "Invalid Master Admin Code. Access denied.");
+      }
+      localStorage.setItem("cw_admin_key", clean);
+      localStorage.setItem("cw_master_admin_code", clean);
+      setIsMasterUnlocked(true);
+      showToast("Master Admin Core unlocked successfully!", "success");
+      // Trigger initial data load
+      setTimeout(() => fetchData(), 50);
+    } catch (err: any) {
+      setMasterCodeError(err.message || "Invalid Master Code");
+    } finally {
+      setIsVerifyingCode(false);
+    }
+  };
+
+  const handleLockPanel = () => {
+    try {
+      localStorage.removeItem("cw_admin_key");
+      localStorage.removeItem("cw_master_admin_code");
+    } catch {}
+    setIsMasterUnlocked(false);
+    setMasterCodeInput("");
+    showToast("Admin Panel locked.", "success");
   };
 
   // Fetch Data according to activeTab
@@ -108,7 +193,15 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         headers: getHeaders(),
       });
       const data = await res.json();
-      if (!data.ok) throw new Error(data.error || "Failed to load admin data");
+
+      if (!data.ok) {
+        if (res.status === 401 && data.requiresMasterCode) {
+          setIsMasterUnlocked(false);
+          setMasterCodeError("Master Admin Code required to view admin data.");
+          return;
+        }
+        throw new Error(data.error || "Failed to load admin data");
+      }
 
       if (activeTab === "stats") {
         setStats(data.stats);
@@ -129,6 +222,9 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
       if (activeTab === "withdrawals") setWithdrawals(data.withdrawals);
       if (activeTab === "users") setUsersList(data.users);
       if (activeTab === "admins") setAdminsList(data.admins || []);
+      if (activeTab === "broadcast") {
+        setBroadcastRecipients(data.totalUsers ?? 0);
+      }
     } catch (err: any) {
       showToast(err.message, "error");
     } finally {
@@ -137,8 +233,10 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
   };
 
   useEffect(() => {
-    fetchData();
-  }, [activeTab, withdrawalFilter]);
+    if (isMasterUnlocked) {
+      fetchData();
+    }
+  }, [activeTab, withdrawalFilter, isMasterUnlocked]);
 
   // Check if our bot is Admin in target channel
   const handleCheckBotAdmin = async () => {
@@ -382,14 +480,16 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         headers: getHeaders(),
         body: JSON.stringify({
           action: "broadcast",
-          message: broadcastText,
+          message: broadcastText.trim(),
+          photoUrl: broadcastPhotoUrl.trim() || undefined,
           sessionToken: sessionToken || undefined,
         }),
       });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error);
-      showToast(`Broadcast delivered to ${data.sent} users (${data.failed} failed)`);
+      showToast(`📢 Delivered to ${data.sent} users (${data.failed} failed, ${data.total} total)`);
       setBroadcastText("");
+      setBroadcastPhotoUrl("");
     } catch (err: any) {
       showToast(err.message, "error");
     } finally {
@@ -530,6 +630,95 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     }
   };
 
+  if (isCheckingMasterLock) {
+    return (
+      <div className="fixed inset-0 z-[100] bg-[#0B0808] flex flex-col items-center justify-center text-white gap-3 font-sans">
+        <div className="w-10 h-10 border-2 border-[#00D884] border-t-transparent rounded-full animate-spin" />
+        <div className="text-xs font-bold text-[#A6B8AE]">Authenticating Master Security Core...</div>
+      </div>
+    );
+  }
+
+  if (!isMasterUnlocked) {
+    return (
+      <div className="fixed inset-0 z-[100] bg-[#0B0808] flex flex-col items-center justify-center p-6 text-center font-sans overflow-y-auto">
+        <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-[#21100F] to-[#140807] border border-[#71302A] shadow-[0_10px_40px_rgba(215,25,32,0.25)] space-y-4 animate-fadeUp">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-[#D71920] to-[#51201B] border border-[#FF4D55] flex items-center justify-center text-3xl shadow-[0_0_20px_rgba(215,25,32,0.5)]">
+            🛡️
+          </div>
+
+          <div>
+            <h2 className="text-lg font-black text-white">Master Security Core</h2>
+            <p className="text-xs text-[#A6B8AE] mt-1 leading-relaxed">
+              Administrative permissions active for ID: <strong className="text-white">{user?.telegram_id}</strong>.<br />
+              Enter the <span className="text-[#FFC247] font-bold">Master Admin Code</span> to unlock control panel operations.
+            </p>
+          </div>
+
+          <form onSubmit={handleVerifyMasterCode} className="space-y-3 pt-2 text-left">
+            <div>
+              <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">
+                Master Security Passcode / Key:
+              </label>
+              <div className="relative">
+                <input
+                  type={showCode ? "text" : "password"}
+                  value={masterCodeInput}
+                  onChange={(e) => {
+                    setMasterCodeInput(e.target.value);
+                    setMasterCodeError("");
+                  }}
+                  placeholder="Enter Master Code"
+                  autoFocus
+                  className="w-full px-3.5 py-3 rounded-xl bg-[#0B0808] border border-[#51201B] text-sm text-white focus:outline-none focus:border-[#00D884] font-mono tracking-wider pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCode(!showCode)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-[#A6B8AE] hover:text-white"
+                >
+                  {showCode ? "🙈" : "👁️"}
+                </button>
+              </div>
+              {masterCodeError && (
+                <div className="text-[11px] text-[#FF4D55] font-semibold mt-1.5 flex items-center gap-1">
+                  <span>⚠️</span>
+                  <span>{masterCodeError}</span>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={isVerifyingCode || !masterCodeInput.trim()}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-[#00D884] to-[#008F59] text-[#041A11] font-black text-xs shadow-lg active:scale-98 disabled:opacity-50 flex items-center justify-center gap-2 mt-4"
+            >
+              {isVerifyingCode ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-[#041A11] border-t-transparent rounded-full animate-spin" />
+                  <span>Authenticating...</span>
+                </>
+              ) : (
+                <>
+                  <span>🔓</span>
+                  <span>Unlock Master Control Panel</span>
+                </>
+              )}
+            </button>
+          </form>
+
+          <button
+            onClick={onClose}
+            className="w-full py-2.5 rounded-xl bg-[#301714] border border-[#71302A] text-xs font-bold text-[#A6B8AE] hover:text-white active:scale-98 flex items-center justify-center gap-1.5"
+          >
+            <span>✕</span>
+            <span>Return to App</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-[100] bg-[#0B0808] flex flex-col overflow-hidden text-white font-sans">
       {/* Toast Alert */}
@@ -574,6 +763,14 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
             <svg className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
+          </button>
+          <button
+            onClick={handleLockPanel}
+            className="px-2.5 py-1.5 rounded-lg bg-[#301714] border border-[#71302A] text-xs font-bold text-[#FFC247] hover:bg-[#421411] active:scale-95 flex items-center gap-1"
+            title="Lock Admin Panel"
+          >
+            <span>🔒</span>
+            <span>Lock</span>
           </button>
           <button
             onClick={onClose}
@@ -1859,40 +2056,148 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         {/* ================= TAB 5: BROADCAST ================= */}
         {activeTab === "broadcast" && (
           <div className="space-y-4 animate-fadeUp">
-            <div>
-              <h3 className="text-sm font-extrabold text-white">Broadcast Announcement</h3>
-              <p className="text-[11px] text-[#A6B8AE]">Send Telegram messages to all registered users via @ChristmasWalletBot</p>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-white">Broadcast Announcement</h3>
+                <p className="text-[11px] text-[#A6B8AE]">Send Telegram messages to all registered users via @ChristmasWalletBot</p>
+              </div>
+              <div className="px-3 py-1.5 rounded-xl bg-[#21100F] border border-[#51201B] text-right">
+                <div className="text-[9px] text-[#8E7573] font-bold uppercase tracking-wider">Audience</div>
+                <div className="text-xs font-black text-[#00D884]">
+                  {broadcastRecipients !== null ? `${broadcastRecipients} Users` : "Loading..."}
+                </div>
+              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#21100F] border border-[#51201B] space-y-3">
+            <div className="p-4 rounded-2xl bg-[#21100F] border border-[#51201B] space-y-3.5">
+              {/* Quick Template Chips */}
               <div>
-                <label className="text-[11px] text-[#A6B8AE] font-semibold">Message (HTML Supported)</label>
-                <textarea
-                  rows={5}
-                  value={broadcastText}
-                  onChange={(e) => setBroadcastText(e.target.value)}
-                  placeholder="🎁 <b>Merry Christmas!</b>&#10;We have added brand new daily tasks with higher USDT rewards. Complete them now!"
-                  className="w-full mt-1 p-3 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884] font-mono"
+                <label className="text-[10px] text-[#8E7573] font-bold uppercase tracking-wider block mb-1.5">
+                  Quick Announcement Templates:
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBroadcastText(
+                        "🎁 <b>Merry Christmas, Miners!</b>\n\n" +
+                        "Daily USDT mining rates have increased! Open your Christmas Wallet now to claim your holiday gift and boost your balance.\n\n" +
+                        "⚡ Tap the button below to claim now!"
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#140807] border border-[#51201B] text-[10.5px] font-bold text-[#A6B8AE] hover:text-[#FFC247] hover:border-[#FFC247] transition-all"
+                  >
+                    🎁 Holiday Gift
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBroadcastText(
+                        "🔥 <b>Don't Lose Your Streak!</b>\n\n" +
+                        "Log in to Christmas Wallet today to claim your daily USDT and stay on track for the <b>Day 7 Giant Bonus</b>!\n\n" +
+                        "⏰ Don't let your streak reset to Day 1."
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#140807] border border-[#51201B] text-[10.5px] font-bold text-[#A6B8AE] hover:text-[#FFC247] hover:border-[#FFC247] transition-all"
+                  >
+                    🔥 Streak Reminder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBroadcastText(
+                        "⚡ <b>New USDT Tasks Added!</b>\n\n" +
+                        "Brand new partner reward tasks have just launched. Complete short tasks and ads to earn instant USDT directly to your wallet!\n\n" +
+                        "💰 Open the app and start earning now!"
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#140807] border border-[#51201B] text-[10.5px] font-bold text-[#A6B8AE] hover:text-[#FFC247] hover:border-[#FFC247] transition-all"
+                  >
+                    ⚡ New Tasks Live
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional Photo URL */}
+              <div>
+                <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between">
+                  <span>Banner Photo URL (Optional)</span>
+                  <span className="text-[10px] text-[#8E7573]">Direct Image Link (.png, .jpg, .webp)</span>
+                </label>
+                <input
+                  type="url"
+                  value={broadcastPhotoUrl}
+                  onChange={(e) => setBroadcastPhotoUrl(e.target.value)}
+                  placeholder="https://example.com/banner.png"
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
                 />
               </div>
 
-              {broadcastText && (
-                <div className="p-3 rounded-xl bg-[#140807] border border-[#301714]">
-                  <div className="text-[10px] text-[#A6B8AE] font-bold uppercase mb-1">Live Preview:</div>
-                  <div
-                    className="text-xs text-white whitespace-pre-wrap"
-                    dangerouslySetInnerHTML={{ __html: broadcastText }}
-                  />
+              {/* Message Content */}
+              <div>
+                <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between">
+                  <span>Message Content (HTML Supported)</span>
+                  <span className="text-[10px] text-[#8E7573]">&lt;b&gt;, &lt;i&gt;, &lt;a href="..."&gt;</span>
+                </label>
+                <textarea
+                  rows={6}
+                  value={broadcastText}
+                  onChange={(e) => setBroadcastText(e.target.value)}
+                  placeholder="🎁 <b>Merry Christmas!</b>&#10;We have added brand new daily tasks with higher USDT rewards. Complete them now!"
+                  className="w-full mt-1 p-3 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884] font-mono leading-relaxed"
+                />
+              </div>
+
+              {/* Live Preview */}
+              {(broadcastText || broadcastPhotoUrl) && (
+                <div className="p-3.5 rounded-xl bg-[#140807] border border-[#301714] space-y-2">
+                  <div className="text-[10px] text-[#A6B8AE] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                    <span>👁️</span>
+                    <span>Live Telegram Message Preview:</span>
+                  </div>
+                  {broadcastPhotoUrl && (
+                    <div className="rounded-lg overflow-hidden border border-[#51201B] max-h-48 bg-[#0B0808] flex items-center justify-center">
+                      <img
+                        src={broadcastPhotoUrl}
+                        alt="Broadcast Banner Preview"
+                        className="max-h-48 w-full object-cover"
+                        onError={(e) => {
+                          (e.target as HTMLElement).style.display = "none";
+                        }}
+                      />
+                    </div>
+                  )}
+                  {broadcastText && (
+                    <div
+                      className="text-xs text-white whitespace-pre-wrap leading-relaxed"
+                      dangerouslySetInnerHTML={{ __html: broadcastText }}
+                    />
+                  )}
+                  <div className="pt-2">
+                    <div className="w-full py-1.5 rounded-lg bg-[#21100F] border border-[#51201B] text-[10px] text-center font-bold text-[#00D884]">
+                      🚀 Open Christmas Wallet
+                    </div>
+                  </div>
                 </div>
               )}
 
+              {/* Send Button */}
               <button
                 onClick={handleBroadcast}
                 disabled={isBroadcasting || !broadcastText.trim()}
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#D71920] to-[#9F1018] text-white font-extrabold text-xs shadow-lg active:scale-98 disabled:opacity-50 flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-[#D71920] to-[#9F1018] text-white font-extrabold text-xs shadow-lg active:scale-98 disabled:opacity-50 flex items-center justify-center gap-2 transition-all shadow-[0_4px_15px_rgba(215,25,32,0.3)]"
               >
-                <span>📢</span>
-                <span>{isBroadcasting ? "Broadcasting..." : "Send Announcement to All Users"}</span>
+                {isBroadcasting ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Delivering Broadcast to All Users...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>📢</span>
+                    <span>Send Announcement to All Users</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

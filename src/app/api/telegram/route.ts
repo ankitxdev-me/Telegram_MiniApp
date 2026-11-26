@@ -77,8 +77,9 @@ export async function POST(req: Request) {
 
     const appUrl = getBaseUrl(req);
 
-    // Broadcast Command (Admin Only) - supports text, photo with caption, or replying to photo/text
-    if (text.startsWith("/broadcast") || text.startsWith("/bc")) {
+    // Broadcast Command (Admin Only) - supports /broadcast, /bc, /b with text, photo with caption, or replying to photo/text
+    const isBroadcastCmd = /^\/(broadcast|bc|b)(\s+.*|$)/i.test(text);
+    if (isBroadcastCmd) {
       if (!isAdminTelegramId(from.id)) {
         await callTelegram("sendMessage", {
           chat_id: chatId,
@@ -91,31 +92,31 @@ export async function POST(req: Request) {
       let photoFileId: string | null = null;
       let broadcastContent = "";
 
-      // Direct photo upload with /broadcast caption
+      // Direct photo upload with /broadcast, /bc, or /b caption
       if (photo && Array.isArray(photo) && photo.length > 0) {
         photoFileId = photo[photo.length - 1].file_id;
-        broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim();
+        broadcastContent = text.replace(/^\/(broadcast|bc|b)\s*/i, "").trim();
       }
       // Reply to a message (photo or text)
       else if (replyMsg) {
         if (replyMsg.photo && Array.isArray(replyMsg.photo) && replyMsg.photo.length > 0) {
           photoFileId = replyMsg.photo[replyMsg.photo.length - 1].file_id;
-          broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim() || replyMsg.caption || "";
+          broadcastContent = text.replace(/^\/(broadcast|bc|b)\s*/i, "").trim() || replyMsg.caption || "";
         } else if (replyMsg.text) {
-          broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim() || replyMsg.text;
+          broadcastContent = text.replace(/^\/(broadcast|bc|b)\s*/i, "").trim() || replyMsg.text;
         }
       }
-      // Plain text command: /broadcast <text>
+      // Plain text command: /broadcast <text> or /bc <text> or /b <text>
       else {
-        broadcastContent = text.replace(/^\/(broadcast|bc)\s*/i, "").trim();
+        broadcastContent = text.replace(/^\/(broadcast|bc|b)\s*/i, "").trim();
       }
 
       if (!broadcastContent && !photoFileId) {
         const usageHelp =
           `📢 <b>How to Broadcast via Bot:</b>\n\n` +
-          `1️⃣ <b>Photo with Caption:</b>\nSend any photo and write in the caption:\n<code>/broadcast 🎁 Your text here</code>\n\n` +
-          `2️⃣ <b>Reply to Message:</b>\nReply to any photo or message with:\n<code>/broadcast</code> (or <code>/broadcast New Caption</code>)\n\n` +
-          `3️⃣ <b>Text Announcement:</b>\nType:\n<code>/broadcast 🎁 Your message here</code>\n\n` +
+          `1️⃣ <b>Photo with Caption:</b>\nSend any photo and write in the caption:\n<code>/b 🎁 Your text here</code> (or <code>/broadcast</code>)\n\n` +
+          `2️⃣ <b>Reply to Message:</b>\nReply to any photo or message with:\n<code>/b</code> or <code>/broadcast</code>\n\n` +
+          `3️⃣ <b>Text Announcement:</b>\nType:\n<code>/b 🎁 Your message here</code> (or <code>/broadcast</code>)\n\n` +
           `<i>💡 Tip: HTML tags like &lt;b&gt;, &lt;i&gt;, and &lt;a href="..."&gt; are supported.</i>`;
 
         await callTelegram("sendMessage", {

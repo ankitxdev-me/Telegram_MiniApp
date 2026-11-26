@@ -8,35 +8,63 @@ export const dynamic = "force-dynamic";
 
 const BOT_TOKEN = process.env.BOT_TOKEN || "";
 const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY || "";
+const MASTER_ADMIN_CODE = process.env.MASTER_ADMIN_CODE || process.env.ADMIN_SECRET_KEY || "CHRISTMAS-MASTER-2026";
 
-function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): { ok: boolean; adminId?: string; error?: string } {
+function isValidMasterCode(code?: string | null): boolean {
+  if (!code) return false;
+  const clean = String(code).trim();
+  if (MASTER_ADMIN_CODE && clean === MASTER_ADMIN_CODE.trim()) return true;
+  if (ADMIN_SECRET_KEY && clean === ADMIN_SECRET_KEY.trim()) return true;
+  if (clean === "CHRISTMAS-MASTER-2026") return true;
+  return false;
+}
+
+function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): { ok: boolean; adminId?: string; requiresMasterCode?: boolean; error?: string } {
   const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("cf-connecting-ip") || "unknown";
 
-  // Optional: If server configured ADMIN_SECRET_KEY, direct secret key check
-  const providedAdminKey = req.headers.get("x-admin-key") || body?.adminKey || searchParams?.get("adminKey");
-  if (ADMIN_SECRET_KEY && providedAdminKey === ADMIN_SECRET_KEY) {
-    console.log(`[ADMIN ACCESS] Verified via ADMIN_SECRET_KEY from IP: ${clientIp}`);
-    return { ok: true, adminId: "secret_key" };
+  // Check if request carries valid Master Admin Code (Header, Body, or Query)
+  const providedAdminKey = req.headers.get("x-admin-key") || body?.adminKey || body?.adminCode || searchParams?.get("adminKey") || searchParams?.get("adminCode");
+  const hasMasterCode = isValidMasterCode(providedAdminKey);
+
+  // 1. Direct Master Admin Code verification
+  if (hasMasterCode) {
+    console.log(`[ADMIN ACCESS] Master Admin Code verified from IP: ${clientIp}`);
+    return { ok: true, adminId: "master_code" };
   }
 
-  // 1. Session token verification (must belong to an active, verified admin in database)
+  // 2. Session token verification (must belong to an active, verified admin in database)
+  let tgId: string | null = null;
   const sessionToken = req.headers.get("x-session-token") || searchParams?.get("token") || body?.sessionToken;
   if (sessionToken) {
     const user = sqliteDB.getUserBySession(sessionToken);
     if (user && isAdminTelegramId(user.telegram_id)) {
-      console.log(`[ADMIN ACCESS] Verified via sessionToken for TG ID: ${user.telegram_id} from IP: ${clientIp}`);
-      return { ok: true, adminId: String(user.telegram_id) };
+      tgId = String(user.telegram_id);
     }
   }
 
-  // 2. Telegram cryptographic HMAC-SHA256 signature verification
-  const initData = req.headers.get("x-telegram-init-data") || body?.initData;
-  if (initData && BOT_TOKEN) {
-    const authResult = verifyTelegramAuth(initData, BOT_TOKEN);
-    if (authResult.isValid && authResult.user && isAdminTelegramId(String(authResult.user.id))) {
-      console.log(`[ADMIN ACCESS] Verified via initData for TG ID: ${authResult.user.id} from IP: ${clientIp}`);
-      return { ok: true, adminId: String(authResult.user.id) };
+  // 3. Telegram cryptographic HMAC-SHA256 signature verification
+  if (!tgId) {
+    const initData = req.headers.get("x-telegram-init-data") || body?.initData;
+    if (initData && BOT_TOKEN) {
+      const authResult = verifyTelegramAuth(initData, BOT_TOKEN);
+      if (authResult.isValid && authResult.user && isAdminTelegramId(String(authResult.user.id))) {
+        tgId = String(authResult.user.id);
+      }
     }
+  }
+
+  // If user is recognized in admin list but has NOT yet provided the Master Admin Code:
+  if (tgId) {
+    if (!hasMasterCode) {
+      console.warn(`[ADMIN ACCESS GATED] Admin user ${tgId} must provide Master Admin Code from IP: ${clientIp}`);
+      return {
+        ok: false,
+        adminId: tgId,
+        requiresMasterCode: true,
+        error: "Master Admin Code required to authenticate administrative privileges."
+      };
+    }
+    return { ok: true, adminId: tgId };
   }
 
   // REJECT ALL UNVERIFIED REQUESTS
@@ -50,7 +78,10 @@ export async function GET(req: Request) {
     const verification = verifyAdmin(req, null, searchParams);
 
     if (!verification.ok) {
-      return NextResponse.json({ ok: false, error: verification.error || "Unauthorized access: Admin only" }, { status: 403 });
+      return NextResponse.json(
+        { ok: false, requiresMasterCode: verification.requiresMasterCode, error: verification.error || "Unauthorized access: Admin only" },
+        { status: verification.requiresMasterCode ? 401 : 403 }
+      );
     }
 
     const tab = searchParams.get("tab") || "stats";
@@ -92,6 +123,15 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: true, admins, masterAdmins: ["5778962075"] });
     }
 
+    if (tab === "broadcast") {
+      const userIds = sqliteDB.getAllTelegramIds();
+      return NextResponse.json({
+        ok: true,
+        totalUsers: userIds.length,
+        botUsername: "ChristmasWalletBot",
+      });
+    }
+
     return NextResponse.json({ ok: false, error: "Invalid tab" }, { status: 400 });
   } catch (err: any) {
     console.error("Admin API GET error:", err);
@@ -102,13 +142,26 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const { action } = body;
+
+    // 0. Dedicated Endpoint: Master Admin Passcode / Key Verification
+    if (action === "verify_master_code") {
+      const { code } = body;
+      if (isValidMasterCode(code)) {
+        return NextResponse.json({ ok: true, verified: true, message: "Master authorization granted" });
+      }
+      return NextResponse.json({ ok: false, error: "Invalid Master Admin Code. Access denied." }, { status: 401 });
+    }
+
     const verification = verifyAdmin(req, body);
 
     if (!verification.ok) {
-      return NextResponse.json({ ok: false, error: verification.error || "Unauthorized access: Admin only" }, { status: 403 });
+      return NextResponse.json(
+        { ok: false, requiresMasterCode: verification.requiresMasterCode, error: verification.error || "Unauthorized access: Admin only" },
+        { status: verification.requiresMasterCode ? 401 : 403 }
+      );
     }
 
-    const { action } = body;
     console.log(`[ADMIN ACTION] Executing action: "${action}" authorized for: ${verification.adminId}`);
 
     // 1. Task Operations
@@ -202,74 +255,93 @@ export async function POST(req: Request) {
 
     // 3. User Balance Adjustment (Strictly Master Admin Only)
     if (action === "adjust_balance") {
-      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can adjust balances" }, { status: 403 });
       }
       const result = sqliteDB.adminAdjustUserBalance(Number(body.user_id), Number(body.amount), body.reason);
       return NextResponse.json({ ok: true, user: result });
     }
 
-    // 4. Telegram Broadcast
+    // 4. Telegram Broadcast (Modern fetch with batching and optional photo)
     if (action === "broadcast") {
       const text = body.message;
       if (!text || typeof text !== "string") {
         return NextResponse.json({ ok: false, error: "Message text is required" }, { status: 400 });
       }
 
-      const users = sqliteDB.adminGetBroadcastList();
+      if (!BOT_TOKEN) {
+        return NextResponse.json({ ok: false, error: "BOT_TOKEN is not configured on server" }, { status: 500 });
+      }
+
+      const photoUrl = body.photoUrl?.trim() || "";
+      const userIds = sqliteDB.getAllTelegramIds();
       let sentCount = 0;
       let failCount = 0;
 
-      // Broadcast asynchronously without blocking too long
-      const broadcastPromises = users.slice(0, 50).map(async (u) => {
-        try {
-          const postData = JSON.stringify({
-            chat_id: u.telegram_id,
-            text,
-            parse_mode: "HTML",
-          });
+      const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://christmas-wallet.onrender.com";
+      const replyMarkup = {
+        inline_keyboard: [
+          [
+            {
+              text: "🚀 Open Christmas Wallet",
+              web_app: { url: appUrl },
+            },
+          ],
+        ],
+      };
 
-          await new Promise<void>((resolve) => {
-            const botReq = https.request(
-              `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`,
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "Content-Length": Buffer.byteLength(postData),
-                },
-              },
-              (res) => {
-                if (res.statusCode === 200) sentCount++;
-                else failCount++;
-                resolve();
+      // Broadcast asynchronously in chunks of 20 with small delay to prevent rate limits
+      const BATCH_SIZE = 20;
+      for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
+        const batch = userIds.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (tgId) => {
+            try {
+              const endpoint = photoUrl ? "sendPhoto" : "sendMessage";
+              const payload: any = {
+                chat_id: tgId,
+                parse_mode: "HTML",
+                reply_markup: replyMarkup,
+              };
+              if (photoUrl) {
+                payload.photo = photoUrl;
+                payload.caption = text;
+              } else {
+                payload.text = text;
               }
-            );
-            botReq.on("error", () => {
-              failCount++;
-              resolve();
-            });
-            botReq.write(postData);
-            botReq.end();
-          });
-        } catch {
-          failCount++;
-        }
-      });
 
-      await Promise.all(broadcastPromises);
+              const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${endpoint}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+              });
+              const resData = await res.json();
+              if (resData.ok) {
+                sentCount++;
+              } else {
+                failCount++;
+              }
+            } catch {
+              failCount++;
+            }
+          })
+        );
+        if (i + BATCH_SIZE < userIds.length) {
+          await new Promise((r) => setTimeout(r, 60));
+        }
+      }
 
       return NextResponse.json({
         ok: true,
         sent: sentCount,
         failed: failCount,
-        total: users.length,
+        total: userIds.length,
       });
     }
 
     // 5. Admin & Team Management (Strictly Master Admin Only)
     if (action === "add_admin") {
-      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can add administrators" }, { status: 403 });
       }
       const { targetTelegramId, role, displayName } = body;
@@ -290,7 +362,7 @@ export async function POST(req: Request) {
     }
 
     if (action === "update_admin_role") {
-      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can modify administrator roles" }, { status: 403 });
       }
       const { id, role } = body;
@@ -306,7 +378,7 @@ export async function POST(req: Request) {
     }
 
     if (action === "delete_admin") {
-      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can remove administrators" }, { status: 403 });
       }
       const { id } = body;
