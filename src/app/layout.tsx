@@ -35,12 +35,14 @@ export default function RootLayout({
           strategy="beforeInteractive"
         />
         {/* Monetag Rewarded Interstitial SDK for ChristmasWalletBot */}
-        <script
-          src="https://libtl.com/sdk.js"
-          data-zone="12319636"
-          data-sdk="show_12319636"
-          async
-        />
+        {process.env.NEXT_PUBLIC_MONETAG_ZONE && (
+          <script
+            src="https://libtl.com/sdk.js"
+            data-zone={process.env.NEXT_PUBLIC_MONETAG_ZONE}
+            data-sdk={`show_${process.env.NEXT_PUBLIC_MONETAG_ZONE}`}
+            async
+          />
+        )}
         {/* Adsgram SDK for Telegram Mini Apps */}
         <script
           src="https://sad.adsgram.ai/js/sad.min.js"

@@ -45,7 +45,7 @@ export default function AdminPage() {
 
         const data = await res.json();
         if (data.ok && data.user) {
-          if (data.user.is_admin && String(data.user.telegram_id) === "5778962075") {
+          if (data.user.is_admin) {
             setUser(data.user);
             setSessionToken(data.sessionToken || null);
           } else {

@@ -26,8 +26,14 @@ try {
   console.warn('Local SQLite seed note:', e.message);
 }
 
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) {
+  console.log('No DATABASE_URL set. Skipping cloud database seeding.');
+  process.exit(0);
+}
+
 const pool = new Pool({
-  connectionString: 'postgresql://postgres:lOfwW3qkE0BNccGd@db.tjhscbhipbapwdfuorhu.supabase.co:5432/postgres',
+  connectionString,
   ssl: { rejectUnauthorized: false }
 });
 

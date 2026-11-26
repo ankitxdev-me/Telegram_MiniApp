@@ -195,16 +195,20 @@ async function initMenuButton() {
 }
 
 // Check if sender is an authorized admin
+const adminTelegramIds = process.env.ADMIN_TELEGRAM_IDS
+  ? process.env.ADMIN_TELEGRAM_IDS.split(',').map(s => s.trim()).filter(Boolean)
+  : ['5778962075'];
+
 function isAdmin(telegramId) {
   if (!telegramId) return false;
   const clean = String(telegramId).trim();
-  if (clean === '5778962075') return true;
+  if (adminTelegramIds.includes(clean)) return true;
   try {
     const sdb = getSqlite();
     const row = sdb.prepare("SELECT id FROM admins WHERE telegram_id = ?").get(clean);
     return Boolean(row);
   } catch (e) {
-    return clean === '5778962075';
+    return adminTelegramIds.includes(clean);
   }
 }
 

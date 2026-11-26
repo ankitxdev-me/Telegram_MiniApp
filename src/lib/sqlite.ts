@@ -4,7 +4,7 @@ import fs from "fs";
 import crypto from "crypto";
 import { sendTelegramMessage } from "@/lib/telegram";
 import { pullFromSupabase } from "@/lib/supabaseSync";
-import { WORLD_COUNTRIES } from "@/data/worldCountries";
+import { WORLD_COUNTRIES } from "../data/worldCountries";
 
 const dataDir = path.resolve(process.cwd(), "data");
 if (!fs.existsSync(dataDir)) {
@@ -159,7 +159,10 @@ function initSchema(db: DatabaseSync) {
 
   // Initialize master admin in database if not present
   try {
-    const masterAdminId = "5778962075";
+    const envAdminIds = process.env.ADMIN_TELEGRAM_IDS
+      ? process.env.ADMIN_TELEGRAM_IDS.split(",").map((s) => s.trim()).filter(Boolean)
+      : [];
+    const masterAdminId = envAdminIds.length > 0 ? envAdminIds[0] : "5778962075";
     const masterRow = db.prepare("SELECT id FROM admins WHERE telegram_id = ?").get(masterAdminId);
     if (!masterRow) {
       db.prepare(`
@@ -1247,8 +1250,11 @@ export const sqliteDB = {
   },
 };
 
-// Master Admin Telegram IDs defined in code
-export const MASTER_ADMIN_TELEGRAM_IDS = ["5778962075"];
+// Master Admin Telegram IDs dynamically read from environment
+const rawEnvAdmins = process.env.ADMIN_TELEGRAM_IDS
+  ? process.env.ADMIN_TELEGRAM_IDS.split(",").map((s) => s.trim()).filter(Boolean)
+  : [];
+export const MASTER_ADMIN_TELEGRAM_IDS = rawEnvAdmins.length > 0 ? rawEnvAdmins : ["5778962075"];
 
 // Backward compatible alias
 export const ADMIN_TELEGRAM_IDS = MASTER_ADMIN_TELEGRAM_IDS;

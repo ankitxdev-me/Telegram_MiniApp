@@ -34,7 +34,7 @@ import { copyText, fmtU } from "@/lib/utils";
 
 // v8 supports Christmas Wallet branding
 const STORAGE_KEY = "christmas_wallet_persistent_state_v8";
-const MONETAG_ZONE = process.env.NEXT_PUBLIC_MONETAG_ZONE || "12319636";
+const MONETAG_ZONE = process.env.NEXT_PUBLIC_MONETAG_ZONE || "";
 
 function formatTasksList(rawTasks: any[]): Task[] {
   if (!Array.isArray(rawTasks)) return [];
@@ -62,7 +62,7 @@ function formatTasksList(rawTasks: any[]): Task[] {
 
 async function playMonetagAd(): Promise<boolean> {
   if (typeof window === "undefined") return false;
-  const getShow = () => (window as any)["show_" + MONETAG_ZONE] || (window as any).show_12319636;
+  const getShow = () => MONETAG_ZONE ? (window as any)["show_" + MONETAG_ZONE] : null;
 
   // Wait up to 5 seconds for Monetag SDK to initialize
   if (typeof getShow() !== "function") {
@@ -94,7 +94,7 @@ async function playMonetagAd(): Promise<boolean> {
 
 async function playMonetagPopup(): Promise<boolean> {
   if (typeof window === "undefined") return false;
-  const getShow = () => (window as any)["show_" + MONETAG_ZONE] || (window as any).show_12319636;
+  const getShow = () => MONETAG_ZONE ? (window as any)["show_" + MONETAG_ZONE] : null;
 
   if (typeof getShow() !== "function") {
     await new Promise<void>((resolve) => {

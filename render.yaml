@@ -20,3 +20,5 @@ services:
         sync: false
       - key: ADMIN_SECRET_KEY
         sync: false
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false

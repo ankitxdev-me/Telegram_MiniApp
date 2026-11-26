@@ -1,5 +1,5 @@
-const BOT_TOKEN = "8655825920:AAEmnVbajA4Z3rgVpWp0HgNUTrIFN-HVrVI";
-const BOT_ID = 8655825920;
+const BOT_TOKEN = process.env.BOT_TOKEN || "";
+const BOT_ID = BOT_TOKEN.includes(":") ? Number(BOT_TOKEN.split(":")[0]) : 0;
 
 export function parseTelegramChannelId(raw: string): string {
   let clean = raw.trim();

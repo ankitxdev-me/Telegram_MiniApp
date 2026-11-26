@@ -176,11 +176,14 @@ async function init() {
     }
 
     // Seed master admin if empty
+    const envAdminId = process.env.ADMIN_TELEGRAM_IDS
+      ? process.env.ADMIN_TELEGRAM_IDS.split(',')[0].trim()
+      : '5778962075';
     await client.query(`
       INSERT INTO admins (telegram_id, username, display_name, role, added_by)
-      VALUES ('5778962075', 'master_admin', 'Master Admin', 'master', 'code')
+      VALUES ($1, 'master_admin', 'Master Admin', 'master', 'code')
       ON CONFLICT (telegram_id) DO NOTHING;
-    `);
+    `, [envAdminId]);
 
     // Seed streak config
     await client.query(`

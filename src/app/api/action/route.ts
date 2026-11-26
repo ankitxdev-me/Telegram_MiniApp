@@ -69,9 +69,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { action, userId, telegramId, sessionToken, data } = body;
 
-    const BOT_TOKEN = "8655825920:AAEmnVbajA4Z3rgVpWp0HgNUTrIFN-HVrVI";
-    const isDev = process.env.NODE_ENV !== "production";
-    const authHeader = req.headers.get("x-telegram-auth-secret");
+    const BOT_TOKEN = process.env.BOT_TOKEN || "";
 
     let targetUserId = 0;
     if (sessionToken) {
@@ -80,7 +78,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, requireTelegram: true, error: "Invalid or expired session. Please launch from Telegram." }, { status: 401 });
       }
       targetUserId = user.id;
-    } else if (body.initData) {
+    } else if (body.initData && BOT_TOKEN) {
       const authResult = verifyTelegramAuth(body.initData, BOT_TOKEN);
       if (authResult.isValid && authResult.user) {
         const tgId = String(authResult.user.id);
@@ -95,11 +93,6 @@ export async function POST(req: Request) {
           });
           targetUserId = reg.user.id;
         }
-      }
-    } else if (authHeader === BOT_TOKEN && telegramId) {
-      const user = sqliteDB.getUserByTelegramId(String(telegramId));
-      if (user) {
-        targetUserId = user.id;
       }
     }
 

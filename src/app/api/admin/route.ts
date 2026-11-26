@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sqliteDB, isAdminTelegramId, verifyTelegramAuth } from "@/lib/sqlite";
+import { sqliteDB, isAdminTelegramId, isMasterAdmin, verifyTelegramAuth } from "@/lib/sqlite";
 import { syncSystemSettingsToSupabase } from "@/lib/supabaseSync";
 import { verifyBotIsChannelAdmin } from "@/lib/telegram";
 import https from "https";
@@ -202,7 +202,7 @@ export async function POST(req: Request) {
 
     // 3. User Balance Adjustment (Strictly Master Admin Only)
     if (action === "adjust_balance") {
-      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can adjust balances" }, { status: 403 });
       }
       const result = sqliteDB.adminAdjustUserBalance(Number(body.user_id), Number(body.amount), body.reason);
@@ -269,7 +269,7 @@ export async function POST(req: Request) {
 
     // 5. Admin & Team Management (Strictly Master Admin Only)
     if (action === "add_admin") {
-      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can add administrators" }, { status: 403 });
       }
       const { targetTelegramId, role, displayName } = body;
@@ -290,7 +290,7 @@ export async function POST(req: Request) {
     }
 
     if (action === "update_admin_role") {
-      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can modify administrator roles" }, { status: 403 });
       }
       const { id, role } = body;
@@ -306,7 +306,7 @@ export async function POST(req: Request) {
     }
 
     if (action === "delete_admin") {
-      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can remove administrators" }, { status: 403 });
       }
       const { id } = body;
