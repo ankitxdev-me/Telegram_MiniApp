@@ -18,3 +18,5 @@ services:
         sync: false
       - key: NEXT_PUBLIC_APP_URL
         sync: false
+      - key: ADMIN_SECRET_KEY
+        sync: false

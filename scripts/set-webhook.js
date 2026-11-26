@@ -19,7 +19,11 @@ if (fs.existsSync(envPath)) {
   });
 }
 
-const BOT_TOKEN = process.env.BOT_TOKEN || envVars.BOT_TOKEN || '8655825920:AAEmnVbajA4Z3rgVpWp0HgNUTrIFN-HVrVI';
+const BOT_TOKEN = process.env.BOT_TOKEN || envVars.BOT_TOKEN;
+if (!BOT_TOKEN) {
+  console.error("ERROR: BOT_TOKEN is required. Set it in .env or environment variables.");
+  process.exit(1);
+}
 
 function callTelegram(method, payload) {
   return new Promise((resolve, reject) => {

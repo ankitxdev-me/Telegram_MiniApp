@@ -89,6 +89,10 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     };
     if (sessionToken) headers["x-session-token"] = sessionToken;
     if (initDataString) headers["x-telegram-init-data"] = initDataString;
+    try {
+      const storedKey = localStorage.getItem("cw_admin_key");
+      if (storedKey) headers["x-admin-key"] = storedKey;
+    } catch {}
     return headers;
   };
 

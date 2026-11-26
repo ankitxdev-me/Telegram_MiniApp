@@ -4,7 +4,7 @@ import { syncUserToSupabase } from "@/lib/supabaseSync";
 
 export const dynamic = "force-dynamic";
 
-const BOT_TOKEN = "8655825920:AAEmnVbajA4Z3rgVpWp0HgNUTrIFN-HVrVI";
+const BOT_TOKEN = process.env.BOT_TOKEN || "";
 
 export async function POST(req: Request) {
   try {
@@ -49,12 +49,6 @@ export async function POST(req: Request) {
       }
     }
 
-    // 3. Internal bot runner calls with bot token secret
-    const authHeader = req.headers.get("x-telegram-auth-secret");
-    if (!targetTelegramId && authHeader === BOT_TOKEN && telegramId) {
-      targetTelegramId = String(telegramId);
-      isVerifiedTelegram = true;
-    }
 
     // STRICT SECURITY: If no cryptographically authenticated Telegram account or valid session, BLOCK IMMEDIATELY!
     if (!targetTelegramId) {

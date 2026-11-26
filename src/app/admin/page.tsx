@@ -8,14 +8,14 @@ import { useRouter } from "next/navigation";
 export default function AdminPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [denied, setDenied] = useState(false);
 
   useEffect(() => {
-    // Attempt authentication as admin 5778962075
     const initAuth = async () => {
       try {
-        let tgId = "5778962075";
+        let tgId = "";
         let initData = "";
 
         if (typeof window !== "undefined" && (window as any).Telegram?.WebApp) {
@@ -25,6 +25,13 @@ export default function AdminPage() {
           if (webApp.initDataUnsafe?.user?.id) {
             tgId = String(webApp.initDataUnsafe.user.id);
           }
+        }
+
+        // Must be accessed strictly through authenticated Telegram WebApp with valid initData
+        if (!initData) {
+          setDenied(true);
+          setLoading(false);
+          return;
         }
 
         const res = await fetch("/api/auth", {
@@ -38,8 +45,9 @@ export default function AdminPage() {
 
         const data = await res.json();
         if (data.ok && data.user) {
-          if (data.user.is_admin || String(data.user.telegram_id) === "5778962075") {
+          if (data.user.is_admin && String(data.user.telegram_id) === "5778962075") {
             setUser(data.user);
+            setSessionToken(data.sessionToken || null);
           } else {
             setDenied(true);
           }
@@ -85,5 +93,5 @@ export default function AdminPage() {
     );
   }
 
-  return <AdminPanel user={user} onClose={() => router.push("/")} />;
+  return <AdminPanel user={user} sessionToken={sessionToken} onClose={() => router.push("/")} />;
 }

@@ -4,7 +4,7 @@ import { syncUserToSupabase } from "@/lib/supabaseSync";
 
 export const dynamic = "force-dynamic";
 
-const BOT_TOKEN = "8655825920:AAEmnVbajA4Z3rgVpWp0HgNUTrIFN-HVrVI";
+const BOT_TOKEN = process.env.BOT_TOKEN || "";
 const X_HANDLE_URL = "https://x.com/PresentsAirdrop";
 const YOUTUBE_URL = "https://youtube.com/@thefoundereffect?si=BlNHpBZwOvo5KsrG";
 const TELEGRAM_CHANNEL_URL = "https://t.me/officialAirdropPro";

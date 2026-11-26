@@ -6,43 +6,51 @@ import https from "https";
 
 export const dynamic = "force-dynamic";
 
-const BOT_TOKEN = "8655825920:AAEmnVbajA4Z3rgVpWp0HgNUTrIFN-HVrVI";
+const BOT_TOKEN = process.env.BOT_TOKEN || "";
+const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY || "";
 
-function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): boolean {
+function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): { ok: boolean; adminId?: string; error?: string } {
+  const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("cf-connecting-ip") || "unknown";
+
+  // Optional: If server configured ADMIN_SECRET_KEY, direct secret key check
+  const providedAdminKey = req.headers.get("x-admin-key") || body?.adminKey || searchParams?.get("adminKey");
+  if (ADMIN_SECRET_KEY && providedAdminKey === ADMIN_SECRET_KEY) {
+    console.log(`[ADMIN ACCESS] Verified via ADMIN_SECRET_KEY from IP: ${clientIp}`);
+    return { ok: true, adminId: "secret_key" };
+  }
+
   // 1. Session token verification (must belong to an active, verified admin in database)
   const sessionToken = req.headers.get("x-session-token") || searchParams?.get("token") || body?.sessionToken;
   if (sessionToken) {
     const user = sqliteDB.getUserBySession(sessionToken);
     if (user && isAdminTelegramId(user.telegram_id)) {
-      return true;
+      console.log(`[ADMIN ACCESS] Verified via sessionToken for TG ID: ${user.telegram_id} from IP: ${clientIp}`);
+      return { ok: true, adminId: String(user.telegram_id) };
     }
   }
 
   // 2. Telegram cryptographic HMAC-SHA256 signature verification
   const initData = req.headers.get("x-telegram-init-data") || body?.initData;
-  if (initData) {
+  if (initData && BOT_TOKEN) {
     const authResult = verifyTelegramAuth(initData, BOT_TOKEN);
     if (authResult.isValid && authResult.user && isAdminTelegramId(String(authResult.user.id))) {
-      return true;
+      console.log(`[ADMIN ACCESS] Verified via initData for TG ID: ${authResult.user.id} from IP: ${clientIp}`);
+      return { ok: true, adminId: String(authResult.user.id) };
     }
   }
 
-  // 3. Direct server-to-server bot call with token secret only
-  const authHeader = req.headers.get("x-telegram-auth-secret");
-  if (authHeader && authHeader === BOT_TOKEN) {
-    return true;
-  }
-
-  // REJECT ALL UNVERIFIED REQUESTS - ZERO FALLBACK, NO QUERY PARAM BYPASS
-  return false;
+  // REJECT ALL UNVERIFIED REQUESTS
+  console.warn(`[ADMIN ACCESS DENIED] Unauthorized access attempt to /api/admin from IP: ${clientIp}`);
+  return { ok: false, error: "Unauthorized access: Admin authentication required" };
 }
 
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
+    const verification = verifyAdmin(req, null, searchParams);
 
-    if (!verifyAdmin(req, null, searchParams)) {
-      return NextResponse.json({ ok: false, error: "Unauthorized access: Admin only" }, { status: 403 });
+    if (!verification.ok) {
+      return NextResponse.json({ ok: false, error: verification.error || "Unauthorized access: Admin only" }, { status: 403 });
     }
 
     const tab = searchParams.get("tab") || "stats";
@@ -94,12 +102,14 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const verification = verifyAdmin(req, body);
 
-    if (!verifyAdmin(req, body)) {
-      return NextResponse.json({ ok: false, error: "Unauthorized access: Admin only" }, { status: 403 });
+    if (!verification.ok) {
+      return NextResponse.json({ ok: false, error: verification.error || "Unauthorized access: Admin only" }, { status: 403 });
     }
 
     const { action } = body;
+    console.log(`[ADMIN ACTION] Executing action: "${action}" authorized for: ${verification.adminId}`);
 
     // 1. Task Operations
     if (action === "check_channel_admin") {
@@ -190,8 +200,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, result });
     }
 
-    // 3. User Balance Adjustment
+    // 3. User Balance Adjustment (Strictly Master Admin Only)
     if (action === "adjust_balance") {
+      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+        return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can adjust balances" }, { status: 403 });
+      }
       const result = sqliteDB.adminAdjustUserBalance(Number(body.user_id), Number(body.amount), body.reason);
       return NextResponse.json({ ok: true, user: result });
     }
@@ -254,8 +267,11 @@ export async function POST(req: Request) {
       });
     }
 
-    // 5. Admin & Team Management
+    // 5. Admin & Team Management (Strictly Master Admin Only)
     if (action === "add_admin") {
+      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+        return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can add administrators" }, { status: 403 });
+      }
       const { targetTelegramId, role, displayName } = body;
       if (!targetTelegramId) {
         return NextResponse.json({ ok: false, error: "Telegram ID is required" }, { status: 400 });
@@ -274,6 +290,9 @@ export async function POST(req: Request) {
     }
 
     if (action === "update_admin_role") {
+      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+        return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can modify administrator roles" }, { status: 403 });
+      }
       const { id, role } = body;
       if (!id || !role) {
         return NextResponse.json({ ok: false, error: "Admin ID and role are required" }, { status: 400 });
@@ -287,6 +306,9 @@ export async function POST(req: Request) {
     }
 
     if (action === "delete_admin") {
+      if (verification.adminId !== "5778962075" && verification.adminId !== "secret_key") {
+        return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can remove administrators" }, { status: 403 });
+      }
       const { id } = body;
       if (!id) {
         return NextResponse.json({ ok: false, error: "Admin ID is required" }, { status: 400 });

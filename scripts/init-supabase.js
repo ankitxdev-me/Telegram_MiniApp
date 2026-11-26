@@ -3,7 +3,11 @@ const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 
-const SUPABASE_URL = process.env.DATABASE_URL || 'postgresql://postgres:lOfwW3qkE0BNccGd@db.tjhscbhipbapwdfuorhu.supabase.co:5432/postgres';
+const SUPABASE_URL = process.env.DATABASE_URL;
+if (!SUPABASE_URL) {
+  console.error('ERROR: DATABASE_URL environment variable is required.');
+  process.exit(1);
+}
 
 const pool = new Pool({
   connectionString: SUPABASE_URL,
