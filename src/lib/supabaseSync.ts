@@ -2,9 +2,11 @@ import { Pool } from "pg";
 
 let poolInstance: Pool | null = null;
 
-export function getSupabasePool(): Pool | null {
+export function getSupabasePool(): Pool {
   const connString = process.env.DATABASE_URL;
-  if (!connString) return null;
+  if (!connString) {
+    throw new Error("FATAL: DATABASE_URL is missing. Application connects strictly to Supabase (local fallback disabled).");
+  }
 
   if (!poolInstance) {
     poolInstance = new Pool({
@@ -24,10 +26,9 @@ export function getSupabasePool(): Pool | null {
  * Asynchronously synchronizes user balance and status to Supabase
  */
 export async function syncUserToSupabase(user: any) {
-  const pool = getSupabasePool();
-  if (!pool || !user) return;
-
+  if (!user) return;
   try {
+    const pool = getSupabasePool();
     await pool.query(
       `INSERT INTO users (id, telegram_id, username, first_name, last_name, auth_token, balance_usdt, country_code, country_name, country_rank, country_points, streak, completed_days, last_checkin_date, referral_code, referred_by_id, referral_reward_paid)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
@@ -45,20 +46,20 @@ export async function syncUserToSupabase(user: any) {
       [
         user.id,
         String(user.telegram_id),
-        user.username,
-        user.first_name,
-        user.last_name,
-        user.auth_token,
-        user.balance_usdt,
-        user.country_code,
-        user.country_name,
+        user.username || null,
+        user.first_name || null,
+        user.last_name || null,
+        user.auth_token || ("tok_" + user.telegram_id),
+        Number(user.balance_usdt) || 2.0,
+        user.country_code ?? null,
+        user.country_name ?? null,
         user.country_rank || 1,
         user.country_points || 0,
         user.streak || 0,
         user.completed_days || 0,
-        user.last_checkin_date,
-        user.referral_code,
-        user.referred_by_id,
+        user.last_checkin_date ?? null,
+        user.referral_code || ("ref_" + user.telegram_id),
+        user.referred_by_id ? Number(user.referred_by_id) : null,
         user.referral_reward_paid || 0,
       ]
     );
@@ -71,15 +72,14 @@ export async function syncUserToSupabase(user: any) {
  * Asynchronously synchronizes transactions to Supabase
  */
 export async function syncTransactionToSupabase(tx: any) {
-  const pool = getSupabasePool();
-  if (!pool || !tx) return;
-
+  if (!tx) return;
   try {
+    const pool = getSupabasePool();
     await pool.query(
       `INSERT INTO transactions (id, user_id, type, amount_usdt, description)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (id) DO NOTHING`,
-      [tx.id, tx.user_id, tx.type, tx.amount_usdt, tx.description]
+      [tx.id, tx.user_id, tx.type, tx.amount_usdt, tx.description || tx.type]
     );
   } catch (err: any) {
     console.warn("[SUPABASE SYNC TX ERROR]", err.message);
@@ -90,17 +90,16 @@ export async function syncTransactionToSupabase(tx: any) {
  * Asynchronously synchronizes withdrawals to Supabase
  */
 export async function syncWithdrawalToSupabase(w: any) {
-  const pool = getSupabasePool();
-  if (!pool || !w) return;
-
+  if (!w) return;
   try {
+    const pool = getSupabasePool();
     await pool.query(
       `INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, tx_hash)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (id) DO UPDATE SET
          status = EXCLUDED.status,
          tx_hash = EXCLUDED.tx_hash`,
-      [w.id, w.user_id, w.amount_usdt, w.send_usdt, w.wallet_address, w.status, w.tx_hash]
+      [w.id, w.user_id, w.amount_usdt, w.send_usdt, w.wallet_address || w.wallet || "", w.status, w.tx_hash || null]
     );
   } catch (err: any) {
     console.warn("[SUPABASE SYNC WITHDRAWAL ERROR]", err.message);
@@ -108,16 +107,175 @@ export async function syncWithdrawalToSupabase(w: any) {
 }
 
 /**
+ * Asynchronously synchronizes admins to Supabase
+ */
+export async function syncAdminToSupabase(admin: any) {
+  if (!admin) return;
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO admins (telegram_id, username, display_name, role, added_by)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (telegram_id) DO UPDATE SET
+         username = EXCLUDED.username,
+         display_name = EXCLUDED.display_name,
+         role = EXCLUDED.role,
+         added_by = EXCLUDED.added_by`,
+      [
+        String(admin.telegram_id),
+        admin.username || null,
+        admin.display_name || null,
+        admin.role || "admin",
+        admin.added_by || "master",
+      ]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE SYNC ADMIN ERROR]", err.message);
+  }
+}
+
+/**
+ * Delete admin from Supabase
+ */
+export async function deleteAdminFromSupabase(identifier: string | number) {
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `DELETE FROM admins WHERE id = $1 OR telegram_id = $2`,
+      [typeof identifier === "number" ? identifier : -1, String(identifier)]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE DELETE ADMIN ERROR]", err.message);
+  }
+}
+
+/**
+ * Asynchronously synchronizes tasks to Supabase
+ */
+export async function syncTaskToSupabase(task: any) {
+  if (!task) return;
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO tasks (id, title, category, reward_usdt, reward_points, mode, url, description, max_ads, total_links, is_system, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       ON CONFLICT (id) DO UPDATE SET
+         title = EXCLUDED.title,
+         category = EXCLUDED.category,
+         reward_usdt = EXCLUDED.reward_usdt,
+         reward_points = EXCLUDED.reward_points,
+         mode = EXCLUDED.mode,
+         url = EXCLUDED.url,
+         description = EXCLUDED.description,
+         max_ads = EXCLUDED.max_ads,
+         total_links = EXCLUDED.total_links,
+         is_system = EXCLUDED.is_system,
+         is_active = EXCLUDED.is_active`,
+      [
+        Number(task.id),
+        task.title,
+        task.category || "daily",
+        Number(task.reward_usdt) || 0.10,
+        Number(task.reward_points) || 5,
+        task.mode || "link",
+        task.url || null,
+        task.description || "",
+        Number(task.max_ads) || 5,
+        Number(task.total_links) || 1,
+        Number(task.is_system) || 0,
+        task.is_active !== undefined ? Number(task.is_active) : 1,
+      ]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE SYNC TASK ERROR]", err.message);
+  }
+}
+
+/**
+ * Delete task from Supabase
+ */
+export async function deleteTaskFromSupabase(taskId: number) {
+  try {
+    const pool = getSupabasePool();
+    await pool.query(`DELETE FROM user_tasks WHERE task_id = $1`, [taskId]);
+    await pool.query(`DELETE FROM tasks WHERE id = $1`, [taskId]);
+  } catch (err: any) {
+    console.warn("[SUPABASE DELETE TASK ERROR]", err.message);
+  }
+}
+
+/**
+ * Synchronize system settings to Supabase
+ */
+export async function syncSystemSettingsToSupabase(settings: any) {
+  if (!settings) return;
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, updated_at)
+       VALUES (1, $1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
+         referral_reward_usdt = EXCLUDED.referral_reward_usdt,
+         min_withdraw_usdt = EXCLUDED.min_withdraw_usdt,
+         withdraw_fee_usdt = EXCLUDED.withdraw_fee_usdt,
+         prize_pool_usdt = EXCLUDED.prize_pool_usdt,
+         updated_at = NOW()`,
+      [
+        Number(settings.welcome_bonus_usdt) || 2.00,
+        Number(settings.referral_reward_usdt) || 0.50,
+        Number(settings.min_withdraw) || 15.00,
+        Number(settings.withdraw_fee) || 0.00,
+        Number(settings.prize_pool_usdt) || 50000.00,
+      ]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE SETTINGS SYNC ERROR]", err.message);
+  }
+}
+
+/**
+ * Synchronize streak configuration to Supabase
+ */
+export async function syncStreakConfigToSupabase(cfg: any) {
+  if (!cfg) return;
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO streak_config (id, daily_reward_usdt, day7_reward_usdt, reward_points, updated_at)
+       VALUES (1, $1, $2, $3, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         daily_reward_usdt = EXCLUDED.daily_reward_usdt,
+         day7_reward_usdt = EXCLUDED.day7_reward_usdt,
+         reward_points = EXCLUDED.reward_points,
+         updated_at = NOW()`,
+      [
+        Number(cfg.daily_reward_usdt) || 0.20,
+        Number(cfg.day7_reward_usdt) || 2.00,
+        Number(cfg.reward_points) || 5,
+      ]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE STREAK SYNC ERROR]", err.message);
+  }
+}
+
+/**
  * Pull all data from Supabase into local cache on server boot
  */
 export async function pullFromSupabase(sdb: any): Promise<boolean> {
-  const pool = getSupabasePool();
-  if (!pool) return false;
+  let pool: Pool;
+  try {
+    pool = getSupabasePool();
+  } catch {
+    return false;
+  }
 
   try {
     console.log("[SUPABASE] Hydrating local store from Supabase...");
     const client = await pool.connect();
     try {
+      // 1. Users
       const usersRes = await client.query("SELECT * FROM users");
       const insertUser = sdb.prepare(`
         INSERT INTO users (id, telegram_id, username, first_name, last_name, auth_token, balance_usdt, country_code, country_name, country_rank, country_points, streak, completed_days, last_checkin_date, referral_code, referred_by_id, referral_reward_paid)
@@ -126,6 +284,8 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
           balance_usdt = excluded.balance_usdt,
           country_code = excluded.country_code,
           country_name = excluded.country_name,
+          country_rank = excluded.country_rank,
+          country_points = excluded.country_points,
           streak = excluded.streak,
           completed_days = excluded.completed_days,
           last_checkin_date = excluded.last_checkin_date,
@@ -154,6 +314,7 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
         );
       }
 
+      // 2. Transactions
       const txRes = await client.query("SELECT * FROM transactions");
       const insertTx = sdb.prepare(`
         INSERT OR IGNORE INTO transactions (id, user_id, type, amount_usdt, description, created_at)
@@ -170,6 +331,7 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
         );
       }
 
+      // 3. System Settings
       try {
         const settingsRes = await client.query("SELECT * FROM system_settings WHERE id = 1");
         if (settingsRes.rows.length > 0) {
@@ -195,7 +357,124 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
         console.warn("[SUPABASE] Settings hydration note:", e.message);
       }
 
-      console.log(`[SUPABASE] Hydration SUCCESS: loaded ${usersRes.rows.length} users and ${txRes.rows.length} transactions from Supabase.`);
+      // 4. Withdrawals
+      try {
+        const wdRes = await client.query("SELECT * FROM withdrawals");
+        const insertWd = sdb.prepare(`
+          INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, tx_hash, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (id) DO UPDATE SET
+            status = excluded.status,
+            tx_hash = excluded.tx_hash
+        `);
+        for (const w of wdRes.rows) {
+          insertWd.run(
+            String(w.id),
+            Number(w.user_id),
+            Number(w.amount_usdt) || 0,
+            Number(w.send_usdt) || 0,
+            w.wallet_address || "",
+            w.status || "processing",
+            w.tx_hash ?? null,
+            w.created_at ? new Date(w.created_at).toISOString() : new Date().toISOString()
+          );
+        }
+      } catch (e: any) {
+        console.warn("[SUPABASE] Withdrawals hydration note:", e.message);
+      }
+
+      // 5. Admins
+      try {
+        const adminsRes = await client.query("SELECT * FROM admins");
+        const insertAdmin = sdb.prepare(`
+          INSERT INTO admins (id, telegram_id, username, display_name, role, added_by, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (telegram_id) DO UPDATE SET
+            role = excluded.role,
+            display_name = excluded.display_name,
+            username = excluded.username,
+            added_by = excluded.added_by
+        `);
+        for (const a of adminsRes.rows) {
+          insertAdmin.run(
+            Number(a.id),
+            String(a.telegram_id),
+            a.username ?? null,
+            a.display_name ?? null,
+            a.role || "admin",
+            a.added_by || "code",
+            a.created_at ? new Date(a.created_at).toISOString() : new Date().toISOString()
+          );
+        }
+      } catch (e: any) {
+        console.warn("[SUPABASE] Admins hydration note:", e.message);
+      }
+
+      // 6. Tasks
+      try {
+        const tasksRes = await client.query("SELECT * FROM tasks");
+        if (tasksRes.rows.length > 0) {
+          const insertTask = sdb.prepare(`
+            INSERT INTO tasks (id, title, category, reward_usdt, reward_points, mode, url, description, max_ads, total_links, is_system, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+              title = excluded.title,
+              category = excluded.category,
+              reward_usdt = excluded.reward_usdt,
+              reward_points = excluded.reward_points,
+              mode = excluded.mode,
+              url = excluded.url,
+              description = excluded.description,
+              max_ads = excluded.max_ads,
+              total_links = excluded.total_links,
+              is_system = excluded.is_system,
+              is_active = excluded.is_active
+          `);
+          for (const t of tasksRes.rows) {
+            insertTask.run(
+              Number(t.id),
+              String(t.title),
+              String(t.category || "daily"),
+              Number(t.reward_usdt) || 0,
+              Number(t.reward_points) || 5,
+              String(t.mode || "link"),
+              t.url ?? null,
+              t.description ?? "",
+              Number(t.max_ads) || 5,
+              Number(t.total_links) || 1,
+              Number(t.is_system) || 0,
+              t.is_active !== undefined ? Number(t.is_active) : 1
+            );
+          }
+        }
+      } catch (e: any) {
+        console.warn("[SUPABASE] Tasks hydration note:", e.message);
+      }
+
+      // 7. Streak Config
+      try {
+        const streakRes = await client.query("SELECT * FROM streak_config WHERE id = 1");
+        if (streakRes.rows.length > 0) {
+          const sc = streakRes.rows[0];
+          sdb.prepare(`
+            INSERT INTO streak_config (id, daily_reward_usdt, day7_reward_usdt, reward_points, updated_at)
+            VALUES (1, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT (id) DO UPDATE SET
+              daily_reward_usdt = excluded.daily_reward_usdt,
+              day7_reward_usdt = excluded.day7_reward_usdt,
+              reward_points = excluded.reward_points,
+              updated_at = CURRENT_TIMESTAMP
+          `).run(
+            Number(sc.daily_reward_usdt) || 0.20,
+            Number(sc.day7_reward_usdt) || 2.00,
+            Number(sc.reward_points) || 5
+          );
+        }
+      } catch (e: any) {
+        console.warn("[SUPABASE] Streak config hydration note:", e.message);
+      }
+
+      console.log(`[SUPABASE] Hydration SUCCESS: loaded data from Supabase.`);
       return true;
     } finally {
       client.release();
@@ -203,48 +482,5 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
   } catch (err: any) {
     console.warn("[SUPABASE HYDRATION ERROR]", err.message);
     return false;
-  }
-}
-
-/**
- * Synchronize system settings to Supabase
- */
-export async function syncSystemSettingsToSupabase(settings: any) {
-  const pool = getSupabasePool();
-  if (!pool || !settings) return;
-
-  try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS system_settings (
-        id INTEGER PRIMARY KEY,
-        welcome_bonus_usdt REAL DEFAULT 2.00,
-        referral_reward_usdt REAL DEFAULT 0.50,
-        min_withdraw_usdt REAL DEFAULT 15.00,
-        withdraw_fee_usdt REAL DEFAULT 0.00,
-        prize_pool_usdt REAL DEFAULT 50000.00,
-        updated_at TIMESTAMP DEFAULT NOW()
-      );
-    `);
-
-    await pool.query(
-      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, updated_at)
-       VALUES (1, $1, $2, $3, $4, $5, NOW())
-       ON CONFLICT (id) DO UPDATE SET
-         welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
-         referral_reward_usdt = EXCLUDED.referral_reward_usdt,
-         min_withdraw_usdt = EXCLUDED.min_withdraw_usdt,
-         withdraw_fee_usdt = EXCLUDED.withdraw_fee_usdt,
-         prize_pool_usdt = EXCLUDED.prize_pool_usdt,
-         updated_at = NOW()`,
-      [
-        Number(settings.welcome_bonus_usdt) || 2.00,
-        Number(settings.referral_reward_usdt) || 0.50,
-        Number(settings.min_withdraw) || 15.00,
-        Number(settings.withdraw_fee) || 0.00,
-        Number(settings.prize_pool_usdt) || 50000.00,
-      ]
-    );
-  } catch (err: any) {
-    console.warn("[SUPABASE SETTINGS SYNC ERROR]", err.message);
   }
 }

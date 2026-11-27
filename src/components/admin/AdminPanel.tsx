@@ -721,10 +721,10 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
 
   return (
     <div className="fixed inset-0 z-[100] bg-[#0B0808] flex flex-col overflow-hidden text-white font-sans">
-      {/* Toast Alert */}
+      {/* Toast Alert - Clean Top Right (No Bouncing Animations) */}
       {toast && (
         <div
-          className={`fixed top-4 left-1/2 -translate-x-1/2 z-[110] px-4 py-2.5 rounded-xl text-sm font-bold shadow-2xl flex items-center gap-2 border animate-bounce ${
+          className={`fixed top-4 right-4 z-[250] px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl flex items-center gap-2 border transition-all duration-200 ${
             toast.type === "success"
               ? "bg-[#063B2A] border-[#00D884] text-[#00D884]"
               : "bg-[#421411] border-[#FF4D55] text-[#FF4D55]"
@@ -735,38 +735,232 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         </div>
       )}
 
-      {/* Admin Top Navigation Bar */}
-      <div className="flex items-center justify-between px-4 py-3 bg-gradient-to-b from-[#21100F] to-[#140807] border-b border-[#51201B] flex-shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#FFC247] to-[#B87916] flex items-center justify-center shadow-[0_0_12px_rgba(255,194,71,0.4)]">
-            <span className="text-lg">👑</span>
+      {/* Add / Edit Task Modal Overlay - Root Level: Always Centered & Visible Without Scrolling */}
+      {isAddingTask && (
+        <div className="fixed inset-0 z-[200] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#1C0D0C] border border-[#71302A] rounded-2xl p-4 sm:p-5 shadow-2xl flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-[#301714] flex-shrink-0">
+              <div className="flex items-center gap-2">
+                <span className="text-base">{editingTask ? "✏️" : "➕"}</span>
+                <h3 className="text-sm font-extrabold text-white truncate max-w-[260px]">
+                  {editingTask ? `Edit Task #${editingTask.id}` : "Create New Task"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddingTask(false);
+                  setEditingTask(null);
+                  setAdminCheckResult(null);
+                }}
+                className="w-7 h-7 rounded-lg bg-[#301714] text-[#A68F8D] hover:text-white flex items-center justify-center text-xs font-bold active:scale-90"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Scrollable Form Body */}
+            <form onSubmit={handleTaskSubmit} className="space-y-3 overflow-y-auto pr-1 flex-1">
+              <div>
+                <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Task Title</label>
+                <input
+                  type="text"
+                  required
+                  value={taskForm.title}
+                  onChange={(e) => setTaskForm((prev) => ({ ...prev, title: e.target.value }))}
+                  placeholder="e.g. Join Official Community"
+                  className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Category</label>
+                  <select
+                    value={taskForm.category}
+                    onChange={(e) => setTaskForm((prev) => ({ ...prev, category: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                  >
+                    <option value="daily">Daily Task</option>
+                    <option value="special">Special Task</option>
+                    <option value="partner">Partner Task</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Task Type</label>
+                  <select
+                    value={taskForm.mode}
+                    onChange={(e) => {
+                      setTaskForm((prev) => ({ ...prev, mode: e.target.value }));
+                      setAdminCheckResult(null);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                  >
+                    <option value="join">Telegram Channel Join</option>
+                    <option value="link">Visit Link / Website</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Reward USDT</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={taskForm.reward_usdt}
+                    onChange={(e) => setTaskForm((prev) => ({ ...prev, reward_usdt: e.target.value }))}
+                    placeholder="0.20"
+                    className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Reward Points</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={taskForm.reward_points}
+                    onChange={(e) => setTaskForm((prev) => ({ ...prev, reward_points: e.target.value }))}
+                    placeholder="5"
+                    className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between mb-1">
+                  <span>{taskForm.mode === "join" ? "Target Channel (@handle or link)" : "Target URL (https://...)"}</span>
+                  <span className="text-[10px] text-[#FFC247] font-bold">Required</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={taskForm.url}
+                  onChange={(e) => {
+                    setTaskForm((prev) => ({ ...prev, url: e.target.value }));
+                    setAdminCheckResult(null);
+                  }}
+                  placeholder={taskForm.mode === "join" ? "@MyChannel or https://t.me/MyChannel" : "https://x.com/... or https://..."}
+                  className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                />
+
+                {taskForm.mode === "join" && (
+                  <div className="mt-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCheckBotAdmin}
+                        disabled={isCheckingBotAdmin}
+                        className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FFC247] to-[#B87916] text-[#0B0808] font-bold text-[10.5px] active:scale-95 flex items-center gap-1 shadow"
+                      >
+                        {isCheckingBotAdmin ? (
+                          <>
+                            <span className="animate-spin inline-block w-3 h-3 border-2 border-black border-t-transparent rounded-full"></span>
+                            Checking Bot...
+                          </>
+                        ) : (
+                          <>🤖 Check If Bot Is Admin</>
+                        )}
+                      </button>
+                      <span className="text-[10px] text-[#8E7573]">Bot: @ChristmasWalletBot</span>
+                    </div>
+
+                    {adminCheckResult && (
+                      <div
+                        className={`p-2 rounded-xl border text-[11px] ${
+                          adminCheckResult.ok
+                            ? "bg-[#063B2A] border-[#00D884] text-[#00D884]"
+                            : "bg-[#391513] border-[#FF4D55] text-[#FF4D55]"
+                        }`}
+                      >
+                        {adminCheckResult.ok ? (
+                          <div className="flex items-center gap-1.5 font-semibold">
+                            <span>✅</span>
+                            <span>Verified: Bot is Admin in &quot;{adminCheckResult.title}&quot;</span>
+                          </div>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <div className="font-bold">⚠️ Bot is NOT an Admin!</div>
+                            <div className="text-[10px] opacity-90">{adminCheckResult.error}</div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Description (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={taskForm.description}
+                  onChange={(e) => setTaskForm((prev) => ({ ...prev, description: e.target.value }))}
+                  placeholder="Short task instructions..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                />
+              </div>
+
+              {/* Form Action Buttons */}
+              <div className="flex items-center gap-2 pt-2 border-t border-[#301714]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAddingTask(false);
+                    setEditingTask(null);
+                    setAdminCheckResult(null);
+                  }}
+                  className="flex-1 py-2 rounded-xl bg-[#301714] border border-[#51201B] text-xs font-bold text-[#A68F8D] hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2 rounded-xl bg-gradient-to-r from-[#00D884] to-[#008F59] text-[#041A11] font-extrabold text-xs shadow-lg active:scale-95"
+                >
+                  {editingTask ? "Save Changes" : "Create Task"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Top Navigation Bar - Streamlined, Compact & Clean */}
+      <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#180A09] border-b border-[#301714] flex-shrink-0">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#FFC247] to-[#B87916] flex items-center justify-center shadow text-base">
+            👑
           </div>
           <div>
-            <div className="text-[15px] font-extrabold flex items-center gap-1.5 leading-none">
-              <span>Admin Control Panel</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#D71920]/40 text-[#FFC247] font-bold border border-[#D71920]">
+            <div className="text-xs font-extrabold flex items-center gap-1.5 leading-none">
+              <span>Admin Panel</span>
+              <span className="text-[9px] px-1 py-0.5 rounded bg-[#D71920]/40 text-[#FFC247] font-bold border border-[#D71920]/60">
                 MASTER
               </span>
             </div>
-            <div className="text-[11px] text-[#A6B8AE] mt-1 font-semibold">
-              Authenticated ID: {user?.telegram_id}
+            <div className="text-[10px] text-[#8E7573] mt-0.5 font-mono">
+              ID: {user?.telegram_id}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             onClick={fetchData}
-            className="w-8 h-8 rounded-lg bg-[#301714] border border-[#71302A] flex items-center justify-center text-[#A6B8AE] hover:text-white active:scale-90"
+            className="w-7 h-7 rounded-lg bg-[#21100F] border border-[#51201B] flex items-center justify-center text-[#A68F8D] hover:text-white active:scale-95 text-xs"
             title="Refresh Data"
           >
-            <svg className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
           </button>
           <button
             onClick={handleLockPanel}
-            className="px-2.5 py-1.5 rounded-lg bg-[#301714] border border-[#71302A] text-xs font-bold text-[#FFC247] hover:bg-[#421411] active:scale-95 flex items-center gap-1"
+            className="px-2 py-1 rounded-lg bg-[#21100F] border border-[#51201B] text-[11px] font-bold text-[#FFC247] hover:bg-[#301714] active:scale-95 flex items-center gap-1"
             title="Lock Admin Panel"
           >
             <span>🔒</span>
@@ -774,10 +968,10 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           </button>
           <button
             onClick={onClose}
-            className="px-3 py-1.5 rounded-lg bg-[#301714] border border-[#71302A] text-xs font-bold text-white hover:bg-[#421411] active:scale-95 flex items-center gap-1.5"
+            className="px-2.5 py-1 rounded-lg bg-[#301714] border border-[#71302A] text-[11px] font-bold text-white hover:bg-[#421411] active:scale-95 flex items-center gap-1"
           >
             <span>✕</span>
-            <span>Exit Admin</span>
+            <span>Exit</span>
           </button>
         </div>
       </div>
@@ -928,207 +1122,6 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                 <span>+ Add Task</span>
               </button>
             </div>
-
-            {/* Add / Edit Task Modal Dialog (Popup without scrolling required) */}
-            {isAddingTask && (
-              <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-fadeUp">
-                <div className="w-full max-w-lg bg-[#21100F] border border-[#71302A] rounded-2xl p-5 shadow-2xl relative my-auto max-h-[92vh] overflow-y-auto">
-                  {/* Modal Header */}
-                  <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#301714]">
-                    <div className="flex items-center gap-2">
-                      <span className="text-base">{editingTask ? "✏️" : "➕"}</span>
-                      <h3 className="text-sm font-extrabold text-white">
-                        {editingTask ? `Edit Task #${editingTask.id}: ${editingTask.title}` : "Create New Task"}
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsAddingTask(false);
-                        setEditingTask(null);
-                        setAdminCheckResult(null);
-                      }}
-                      className="w-7 h-7 rounded-lg bg-[#301714] text-[#A68F8D] hover:text-white flex items-center justify-center text-xs font-bold active:scale-90"
-                    >
-                      ✕
-                    </button>
-                  </div>
-
-                  <form onSubmit={handleTaskSubmit} className="space-y-3">
-                    <div>
-                      <label className="text-[11px] text-[#A6B8AE] font-semibold">Title</label>
-                      <input
-                        type="text"
-                        required
-                        value={taskForm.title}
-                        onChange={(e) => setTaskForm((prev) => ({ ...prev, title: e.target.value }))}
-                        placeholder="e.g. Join Partner Channel"
-                        className="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="text-[11px] text-[#A6B8AE] font-semibold">Category</label>
-                        <select
-                          value={taskForm.category}
-                          onChange={(e) => setTaskForm((prev) => ({ ...prev, category: e.target.value }))}
-                          className="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                        >
-                          <option value="daily">Daily Task</option>
-                          <option value="special">Special Task</option>
-                          <option value="partner">Partner Task</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-[#A6B8AE] font-semibold">Task Mode / Section</label>
-                        <select
-                          value={taskForm.mode}
-                          onChange={(e) => {
-                            setTaskForm((prev) => ({ ...prev, mode: e.target.value }));
-                            setAdminCheckResult(null);
-                          }}
-                          className="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                        >
-                          <option value="join">1. Join Channel (Section 1: Mandatory for Referral Rewards)</option>
-                          <option value="guild">2. In-App Country Guild (Section 2: Requires Joining Country)</option>
-                          <option value="link">3. Visit Link (Section 2: Twitter, Visit Only, 2-3s Auto Reward)</option>
-                          <option value="ad">4. In-App Video Ads (Section 2: Rewarded Ads, Unlimited)</option>
-                          <option value="popup">5. Sponsor Visit (Section 2: Popup)</option>
-                          <option value="manual">6. Manual Action</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="text-[11px] text-[#A6B8AE] font-semibold">Reward USDT</label>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          required
-                          value={taskForm.reward_usdt}
-                          onChange={(e) => setTaskForm((prev) => ({ ...prev, reward_usdt: e.target.value }))}
-                          placeholder="0.20"
-                          className="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-[#A6B8AE] font-semibold">Reward Points</label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          required
-                          value={taskForm.reward_points}
-                          onChange={(e) => setTaskForm((prev) => ({ ...prev, reward_points: e.target.value }))}
-                          placeholder="5"
-                          className="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between">
-                        <span>
-                          {taskForm.mode === "join" ? "Target Channel / Group (@handle or link) — [TO FIELD]" : "Action URL (Optional)"}
-                        </span>
-                        {taskForm.mode === "join" && (
-                          <span className="text-[10px] text-[#FFC247] font-bold">Required</span>
-                        )}
-                      </label>
-                      <input
-                        type="text"
-                        required={taskForm.mode === "join"}
-                        value={taskForm.url}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setTaskForm((prev) => ({ ...prev, url: val }));
-                          setAdminCheckResult(null);
-                        }}
-                        placeholder={taskForm.mode === "join" ? "@MyChannel or https://t.me/MyChannel" : "https://..."}
-                        className="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                      />
-
-                      {taskForm.mode === "join" && (
-                        <div className="mt-2 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={handleCheckBotAdmin}
-                              disabled={isCheckingBotAdmin}
-                              className="px-3 py-1 rounded-xl bg-gradient-to-r from-[#FFC247] to-[#B87916] text-[#0B0808] font-bold text-[11px] active:scale-95 flex items-center gap-1.5 shadow"
-                            >
-                              {isCheckingBotAdmin ? (
-                                <>
-                                  <span className="animate-spin inline-block w-3 h-3 border-2 border-black border-t-transparent rounded-full"></span>
-                                  Checking Telegram...
-                                </>
-                              ) : (
-                                <>🤖 Check If Bot Is Admin</>
-                              )}
-                            </button>
-                            <span className="text-[10px] text-[#A6B8AE]">Bot: @ChristmasWalletBot</span>
-                          </div>
-
-                          {adminCheckResult && (
-                            <div
-                              className={`p-2.5 rounded-xl border text-[11px] ${
-                                adminCheckResult.ok
-                                  ? "bg-[#063B2A] border-[#00D884] text-[#00D884]"
-                                  : "bg-[#391513] border-[#FF4D55] text-[#FF4D55]"
-                              }`}
-                            >
-                              {adminCheckResult.ok ? (
-                                <div className="flex items-center gap-1.5">
-                                  <span>✅</span>
-                                  <span>
-                                    <strong>Success!</strong> @ChristmasWalletBot is Administrator in &quot;{adminCheckResult.title}&quot;. User joins can be verified!
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="space-y-1">
-                                  <div className="font-bold flex items-center gap-1">
-                                    <span>⚠️</span>
-                                    <span>Bot is NOT an Admin!</span>
-                                  </div>
-                                  <div className="text-[10.5px] opacity-90">{adminCheckResult.error}</div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-[#A6B8AE] font-semibold">Description</label>
-                      <input
-                        type="text"
-                        value={taskForm.description}
-                        onChange={(e) => setTaskForm((prev) => ({ ...prev, description: e.target.value }))}
-                        placeholder="Brief description for users"
-                        className="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsAddingTask(false);
-                          setEditingTask(null);
-                          setAdminCheckResult(null);
-                        }}
-                        className="flex-1 py-2.5 rounded-xl bg-[#301714] border border-[#51201B] text-white font-bold text-xs hover:bg-[#421411] active:scale-98"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#00D884] to-[#008F59] text-[#041A11] font-bold text-xs shadow-lg active:scale-98"
-                      >
-                        {editingTask ? "Save Changes" : "Create Task"}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              </div>
-            )}
 
             {/* Tasks List */}
             <div className="space-y-2.5">

@@ -1,17 +1,27 @@
 import { NextResponse } from "next/server";
-import { sqliteDB } from "@/lib/sqlite";
+import { getSupabasePool } from "@/lib/supabaseSync";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    // Quick test of database connection
-    const countries = sqliteDB.getCountries();
+    if (!process.env.DATABASE_URL) {
+      return NextResponse.json(
+        { status: "error", error: "FATAL: DATABASE_URL is missing. Application connects strictly to Supabase." },
+        { status: 500 }
+      );
+    }
+
+    const pool = getSupabasePool();
+    const result = await pool.query("SELECT COUNT(*) as count FROM countries;");
+    const count = Number(result.rows[0]?.count || 0);
+
     return NextResponse.json(
       {
         status: "ok",
+        database: "supabase",
+        countriesCount: count,
         uptime: process.uptime(),
-        countriesCount: countries.length,
         timestamp: new Date().toISOString(),
       },
       {

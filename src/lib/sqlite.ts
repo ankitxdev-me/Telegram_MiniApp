@@ -3,7 +3,18 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { sendTelegramMessage } from "@/lib/telegram";
-import { pullFromSupabase } from "@/lib/supabaseSync";
+import {
+  pullFromSupabase,
+  syncUserToSupabase,
+  syncTransactionToSupabase,
+  syncWithdrawalToSupabase,
+  syncAdminToSupabase,
+  deleteAdminFromSupabase,
+  syncTaskToSupabase,
+  deleteTaskFromSupabase,
+  syncSystemSettingsToSupabase,
+  syncStreakConfigToSupabase,
+} from "@/lib/supabaseSync";
 import { WORLD_COUNTRIES } from "../data/worldCountries";
 
 const dataDir = path.resolve(process.cwd(), "data");
@@ -16,6 +27,10 @@ const dbPath = path.join(dataDir, "christmas_wallet.sqlite");
 let dbInstance: DatabaseSync | null = null;
 
 function getDB(): DatabaseSync {
+  if (!process.env.DATABASE_URL) {
+    throw new Error("FATAL: DATABASE_URL is missing. Application connects strictly to Supabase (local fallback disabled).");
+  }
+
   if (!dbInstance) {
     dbInstance = new DatabaseSync(dbPath);
     try {
@@ -24,9 +39,7 @@ function getDB(): DatabaseSync {
       dbInstance.exec("PRAGMA foreign_keys = ON;");
       initSchema(dbInstance);
 
-      if (process.env.DATABASE_URL) {
-        pullFromSupabase(dbInstance).catch((e) => console.warn("[SUPABASE] Hydrate warning:", e?.message));
-      }
+      pullFromSupabase(dbInstance).catch((e) => console.warn("[SUPABASE] Hydrate warning:", e?.message));
     } catch (e: any) {
       console.warn("Database initialization notice:", e?.message);
     }
@@ -392,6 +405,9 @@ export const sqliteDB = {
       const welcomeTxId = `tx_${Date.now()}_welcome_${cleanId}`;
       db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, 'task_reward', ?, 'Welcome Registration Bonus')")
         .run(welcomeTxId, user.id, startingBonus);
+
+      syncUserToSupabase(user);
+      syncTransactionToSupabase({ id: welcomeTxId, user_id: user.id, type: "task_reward", amount_usdt: startingBonus, description: "Welcome Registration Bonus" });
     } else {
       // Update profile info if provided from Telegram
       if (profile?.first_name || profile?.username) {
@@ -432,6 +448,7 @@ export const sqliteDB = {
 
       // Re-fetch fresh user after any profile updates
       user = findStmt.get(cleanId) as unknown as UserRow;
+      syncUserToSupabase(user);
     }
 
     const sessionToken = crypto.randomBytes(32).toString("hex");
@@ -479,6 +496,8 @@ export const sqliteDB = {
     } else {
       db.prepare("UPDATE users SET balance_usdt = ? WHERE id = ?").run(cleanBal, userId);
     }
+    const updated = sqliteDB.getUserById(userId);
+    if (updated) syncUserToSupabase(updated);
   },
 
   getReferralStats: (userId: number) => {
@@ -548,6 +567,12 @@ export const sqliteDB = {
     db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, 'referral_reward', ?, ?)")
       .run(txId, referrer.id, rewardUsdt, `Referral reward for ${userNameDisplay} joining all channels`);
 
+    const updatedUser = sqliteDB.getUserById(userId);
+    if (updatedUser) syncUserToSupabase(updatedUser);
+    const updatedReferrer = sqliteDB.getUserById(referrer.id);
+    if (updatedReferrer) syncUserToSupabase(updatedReferrer);
+    syncTransactionToSupabase({ id: txId, user_id: referrer.id, type: "referral_reward", amount_usdt: rewardUsdt, description: `Referral reward for ${userNameDisplay} joining all channels` });
+
     // Send Telegram celebratory notification to referrer
     const botMessage = 
       `🎉 <b>Referral Reward Credited!</b>\n\n` +
@@ -602,6 +627,8 @@ export const sqliteDB = {
     if (user.country_code) {
       db.prepare("UPDATE countries SET points = points + ? WHERE code = ?").run(points, user.country_code);
     }
+    const updated = sqliteDB.getUserById(userId);
+    if (updated) syncUserToSupabase(updated);
   },
 
   claimDailyCheckin: (userId: number, customRewardUsdt?: number, customRewardPoints?: number) => {
@@ -644,10 +671,18 @@ export const sqliteDB = {
       .run(txId, userId, "checkin_reward", dailyReward, `Day ${nextDays} Daily Check-in ($${dailyReward.toFixed(2)} USDT)`);
 
     // 2. Extra 7-Day Streak Completion Bonus Transaction (if Day 7)
+    let bonusTxId: string | null = null;
     if (isDay7 && extraStreakBonus > 0) {
-      const bonusTxId = `tx_${Date.now() + 1}_${Math.random().toString(36).substring(2, 7)}`;
+      bonusTxId = `tx_${Date.now() + 1}_${Math.random().toString(36).substring(2, 7)}`;
       db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, ?, ?, ?)")
         .run(bonusTxId, userId, "checkin_reward", extraStreakBonus, `🔥 7-Day Streak Completion Extra Bonus ($${extraStreakBonus.toFixed(2)} USDT)`);
+    }
+
+    const updatedUser = sqliteDB.getUserById(userId);
+    if (updatedUser) syncUserToSupabase(updatedUser);
+    syncTransactionToSupabase({ id: txId, user_id: userId, type: "checkin_reward", amount_usdt: dailyReward, description: `Day ${nextDays} Daily Check-in ($${dailyReward.toFixed(2)} USDT)` });
+    if (bonusTxId) {
+      syncTransactionToSupabase({ id: bonusTxId, user_id: userId, type: "checkin_reward", amount_usdt: extraStreakBonus, description: `🔥 7-Day Streak Completion Extra Bonus ($${extraStreakBonus.toFixed(2)} USDT)` });
     }
 
     return {
@@ -690,6 +725,7 @@ export const sqliteDB = {
         updated_at = CURRENT_TIMESTAMP
     `).run(dailyRewardUsdt, day7RewardUsdt, rewardPoints);
 
+    syncStreakConfigToSupabase({ daily_reward_usdt: dailyRewardUsdt, day7_reward_usdt: day7RewardUsdt, reward_points: rewardPoints });
     return sqliteDB.getStreakConfig();
   },
 
@@ -743,7 +779,9 @@ export const sqliteDB = {
         updated_at = CURRENT_TIMESTAMP
     `).run(welcome, referral, minWd, fee, prize);
 
-    return sqliteDB.getSystemSettings();
+    const updatedSettings = sqliteDB.getSystemSettings();
+    syncSystemSettingsToSupabase(updatedSettings);
+    return updatedSettings;
   },
 
   joinCountry: (userId: number, countryCode: string, countryName: string) => {
@@ -756,6 +794,9 @@ export const sqliteDB = {
       SET country_code = ?, country_name = ?
       WHERE id = ?
     `).run(countryCode, countryName, userId);
+
+    const updated = sqliteDB.getUserById(userId);
+    if (updated) syncUserToSupabase(updated);
 
     // Automatically recalculate members and points from real users
     db.exec(`
@@ -892,6 +933,11 @@ export const sqliteDB = {
       .run(id, userId, type, amount, description || type);
 
     db.prepare("UPDATE users SET balance_usdt = ROUND(balance_usdt + ?, 2) WHERE id = ?").run(amount, userId);
+
+    syncTransactionToSupabase({ id, user_id: userId, type, amount_usdt: amount, description: description || type });
+    const u = sqliteDB.getUserById(userId);
+    if (u) syncUserToSupabase(u);
+
     return id;
   },
 
@@ -927,6 +973,11 @@ export const sqliteDB = {
     const txId = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(txId, userId, "withdrawal_debit", -amount, `Withdrawal to ${wallet.substring(0, 8)}...`, nowIso);
+
+    syncWithdrawalToSupabase({ id: wdId, user_id: userId, amount_usdt: amount, send_usdt: sendAmount, wallet_address: wallet, status: "processing" });
+    syncTransactionToSupabase({ id: txId, user_id: userId, type: "withdrawal_debit", amount_usdt: -amount, description: `Withdrawal to ${wallet.substring(0, 8)}...` });
+    const u = sqliteDB.getUserById(userId);
+    if (u) syncUserToSupabase(u);
 
     return {
       withdrawal_id: wdId,
@@ -1032,7 +1083,9 @@ export const sqliteDB = {
       Number(task.max_ads) || 5,
       Number(task.total_links) || 1
     );
-    return db.prepare("SELECT * FROM tasks WHERE id = ?").get(nextId);
+    const createdTask = db.prepare("SELECT * FROM tasks WHERE id = ?").get(nextId);
+    syncTaskToSupabase(createdTask);
+    return createdTask;
   },
 
   adminUpdateTask: (id: number, task: Partial<{
@@ -1067,7 +1120,9 @@ export const sqliteDB = {
       task.is_active !== undefined ? Number(task.is_active) : (existing.is_active !== undefined ? existing.is_active : 1),
       id
     );
-    return db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    const updatedTask = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    syncTaskToSupabase(updatedTask);
+    return updatedTask;
   },
 
   adminToggleTaskActive: (id: number, isActive: number) => {
@@ -1075,7 +1130,9 @@ export const sqliteDB = {
     const existing = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as any;
     if (!existing) throw new Error("Task not found");
     db.prepare("UPDATE tasks SET is_active = ? WHERE id = ?").run(isActive ? 1 : 0, id);
-    return db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    const toggledTask = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    syncTaskToSupabase(toggledTask);
+    return toggledTask;
   },
 
   adminDeleteTask: (id: number) => {
@@ -1087,6 +1144,7 @@ export const sqliteDB = {
     }
     db.prepare("DELETE FROM user_tasks WHERE task_id = ?").run(id);
     db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+    deleteTaskFromSupabase(id);
     return true;
   },
 
@@ -1114,6 +1172,8 @@ export const sqliteDB = {
       const finalHash = txHash?.trim();
       if (!finalHash) throw new Error("Transaction hash or link is required");
       db.prepare("UPDATE withdrawals SET tx_hash = ? WHERE id = ?").run(finalHash, id);
+      const updatedWd = db.prepare("SELECT * FROM withdrawals WHERE id = ?").get(id) as any;
+      if (updatedWd) syncWithdrawalToSupabase(updatedWd);
       return { success: true, tx_hash: finalHash };
     }
 
@@ -1124,6 +1184,8 @@ export const sqliteDB = {
     if (action === "approve") {
       const finalHash = txHash?.trim() || `0x${Math.random().toString(16).substring(2, 10)}${Math.random().toString(16).substring(2, 10)}`;
       db.prepare("UPDATE withdrawals SET status = 'completed', tx_hash = ? WHERE id = ?").run(finalHash, id);
+      const updatedWd = db.prepare("SELECT * FROM withdrawals WHERE id = ?").get(id) as any;
+      if (updatedWd) syncWithdrawalToSupabase(updatedWd);
       return { success: true, status: "completed", tx_hash: finalHash };
     } else {
       // Refund to user
@@ -1132,6 +1194,13 @@ export const sqliteDB = {
       const txId = `tx_${Date.now()}_refund`;
       db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, 'withdrawal_refund', ?, 'Withdrawal rejected & refunded')")
         .run(txId, wd.user_id, wd.amount_usdt);
+
+      const updatedWd = db.prepare("SELECT * FROM withdrawals WHERE id = ?").get(id) as any;
+      if (updatedWd) syncWithdrawalToSupabase(updatedWd);
+      const u = sqliteDB.getUserById(wd.user_id);
+      if (u) syncUserToSupabase(u);
+      syncTransactionToSupabase({ id: txId, user_id: wd.user_id, type: "withdrawal_refund", amount_usdt: wd.amount_usdt, description: "Withdrawal rejected & refunded" });
+
       return { success: true, status: "rejected", refunded: wd.amount_usdt };
     }
   },
@@ -1159,6 +1228,11 @@ export const sqliteDB = {
     const txId = `tx_${Date.now()}_adj`;
     db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, 'admin_adjustment', ?, ?)")
       .run(txId, userId, amount, reason || "Admin Balance Adjustment");
+
+    syncTransactionToSupabase({ id: txId, user_id: userId, type: "admin_adjustment", amount_usdt: amount, description: reason || "Admin Balance Adjustment" });
+    const u = sqliteDB.getUserById(userId);
+    if (u) syncUserToSupabase(u);
+
     return db.prepare("SELECT id, telegram_id, username, balance_usdt FROM users WHERE id = ?").get(userId);
   },
 
@@ -1209,7 +1283,9 @@ export const sqliteDB = {
         SET role = ?, display_name = ?, username = COALESCE(NULLIF(?, ''), username), added_by = ?
         WHERE id = ?
       `).run(role, displayName, username, data.addedBy || "master", existingAdmin.id);
-      return db.prepare("SELECT * FROM admins WHERE id = ?").get(existingAdmin.id);
+      const updated = db.prepare("SELECT * FROM admins WHERE id = ?").get(existingAdmin.id);
+      syncAdminToSupabase(updated);
+      return updated;
     }
 
     const res = db.prepare(`
@@ -1217,7 +1293,9 @@ export const sqliteDB = {
       VALUES (?, ?, ?, ?, ?)
     `).run(cleanTgId, username, displayName, role, data.addedBy || "master");
 
-    return db.prepare("SELECT * FROM admins WHERE id = ?").get(res.lastInsertRowid);
+    const created = db.prepare("SELECT * FROM admins WHERE id = ?").get(res.lastInsertRowid);
+    syncAdminToSupabase(created);
+    return created;
   },
 
   adminUpdateAdminRole: (id: number, role: string) => {
@@ -1229,7 +1307,9 @@ export const sqliteDB = {
     }
     const newRole = role === "subadmin" ? "subadmin" : "admin";
     db.prepare("UPDATE admins SET role = ? WHERE id = ?").run(newRole, id);
-    return db.prepare("SELECT * FROM admins WHERE id = ?").get(id);
+    const updated = db.prepare("SELECT * FROM admins WHERE id = ?").get(id);
+    syncAdminToSupabase(updated);
+    return updated;
   },
 
   adminDeleteAdmin: (id: number) => {
@@ -1239,6 +1319,7 @@ export const sqliteDB = {
     if (admin.role === "master" || MASTER_ADMIN_TELEGRAM_IDS.includes(admin.telegram_id)) {
       throw new Error("Cannot delete Master Admin defined by code");
     }
+    deleteAdminFromSupabase(admin.telegram_id);
     db.prepare("DELETE FROM admins WHERE id = ?").run(id);
     return { id, deleted: true };
   },

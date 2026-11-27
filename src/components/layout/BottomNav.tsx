@@ -1,9 +1,9 @@
 "use client";
 
 import React from "react";
+import Image from "next/image";
 import { TabId } from "@/types";
 import { SnowCap } from "@/components/decorations/SnowCap";
-import { GiftBoxIcon } from "@/components/decorations/GiftBoxIcon";
 
 interface BottomNavProps {
   currentTab: TabId;
@@ -66,18 +66,24 @@ export function BottomNav({ currentTab, onGoTab }: BottomNavProps) {
         <span className="text-[10.5px] font-bold tracking-tight">Tasks</span>
       </button>
 
-      {/* 3. Center Rewards / Guild - Elevated with Festive Gift Box */}
+      {/* 3. Center Rewards / Guild - Elevated with Festive 3D Gift Box */}
       <button
         data-nav="country"
         onClick={() => onGoTab("country")}
         aria-label="Rewards"
         className="relative h-full flex flex-col items-center justify-end pb-2 group active:scale-95 z-20"
       >
-        <div className="absolute -top-[26px] w-16 h-16 rounded-full bg-[radial-gradient(circle_at_35%_25%,#4A1715,#1B0908)] border-[2.5px] border-[var(--gold)] flex items-center justify-center animate-[pulseGold_2.8s_infinite] shadow-[0_0_20px_rgba(255,194,71,0.45)] transition-transform group-active:scale-90">
-          <GiftBoxIcon size={33} className="filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.4)]" />
+        <div className="absolute -top-[24px] w-15 h-15 rounded-full bg-[radial-gradient(circle_at_35%_25%,#4A1715,#1B0908)] border-[2px] border-[var(--gold)] flex items-center justify-center shadow-[0_4px_16px_rgba(255,194,71,0.4)] transition-transform group-active:scale-90 p-1.5">
+          <Image
+            src="/assets/gift_box_3d.webp"
+            alt="Rewards"
+            width={38}
+            height={38}
+            className="w-full h-full object-contain filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]"
+          />
         </div>
         <span
-          className={`text-[10.5px] font-extrabold tracking-tight ${
+          className={`text-[10px] font-extrabold tracking-tight ${
             currentTab === "country" ? "text-[var(--gold)]" : "text-[var(--muted)]"
           }`}
         >

@@ -36,7 +36,7 @@ export function ReferSection({
   const myEntry = leaderboard.find((r) => r.is_me);
 
   return (
-    <div className="px-4 py-2 pb-8">
+    <div className="px-4 py-2 pb-32">
       {/* 1. Large Hero Gift Image */}
       <div className="text-center pt-2 pb-1 relative animate-fadeUp">
         <Image

@@ -1,7 +1,25 @@
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const crypto = require('crypto');
+const { Pool } = require('pg');
+
+// Auto-load .env if DATABASE_URL is not in process.env
+if (!process.env.DATABASE_URL && fs.existsSync(path.resolve(__dirname, '../../.env'))) {
+  try {
+    const envContent = fs.readFileSync(path.resolve(__dirname, '../../.env'), 'utf8');
+    for (const line of envContent.split('\n')) {
+      const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
+      if (match) {
+        const key = match[1];
+        let value = match[2] || '';
+        if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+        if (value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1);
+        if (!process.env[key]) process.env[key] = value.trim();
+      }
+    }
+  } catch (e) {}
+}
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 let MINI_APP_URL = process.env.NEXT_PUBLIC_APP_URL || process.env.MINI_APP_URL || '';
@@ -9,33 +27,30 @@ const X_HANDLE_URL = process.env.X_HANDLE_URL || 'https://x.com/binance';
 const YOUTUBE_URL = process.env.YOUTUBE_URL || 'https://youtube.com/@thefoundereffect?si=BlNHpBZwOvo5KsrG';
 const TELEGRAM_CHANNEL_URL = process.env.TELEGRAM_CHANNEL_URL || 'https://t.me/BinanceChristmasNews';
 
-// SQLite Store
-const dataDir = path.resolve(__dirname, '../../data');
-if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-
-const { DatabaseSync } = require('node:sqlite');
-const crypto = require('crypto');
-
-const sqlitePath = path.join(dataDir, 'christmas_wallet.sqlite');
-let sqliteDB = null;
-function getSqlite() {
-  if (!sqliteDB) {
-    try {
-      sqliteDB = new DatabaseSync(sqlitePath);
-      sqliteDB.exec("PRAGMA journal_mode = WAL;");
-      sqliteDB.exec("PRAGMA busy_timeout = 5000;");
-    } catch(e) {
-      console.warn("Bot sqlite init warning:", e.message);
-    }
-  }
-  return sqliteDB;
+// Strict Supabase PostgreSQL Connection (Local SQLite Fallback Disabled)
+if (!process.env.DATABASE_URL) {
+  console.error("FATAL: DATABASE_URL is missing. Telegram bot connects strictly to Supabase (local fallback disabled).");
+  process.exit(1);
 }
 
-function getSystemSettings() {
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+  max: 10,
+  idleTimeoutMillis: 30000,
+});
+
+pool.on('error', (err) => {
+  console.warn('[SUPABASE BOT POOL WARNING]', err.message);
+});
+
+async function getSystemSettings() {
   try {
-    const sdb = getSqlite();
-    const row = sdb.prepare("SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt FROM system_settings WHERE id = 1").get();
-    if (row) {
+    const res = await pool.query(
+      "SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt FROM system_settings WHERE id = 1"
+    );
+    if (res.rows && res.rows.length > 0) {
+      const row = res.rows[0];
       return {
         welcome_bonus_usdt: Number(row.welcome_bonus_usdt) || 2.00,
         referral_reward_usdt: Number(row.referral_reward_usdt) || 0.50,
@@ -44,7 +59,9 @@ function getSystemSettings() {
         prize_pool_usdt: Number(row.prize_pool_usdt) || 50000.00,
       };
     }
-  } catch (e) {}
+  } catch (e) {
+    console.warn("[BOT] System settings fetch notice:", e.message);
+  }
   return {
     welcome_bonus_usdt: 2.00,
     referral_reward_usdt: 0.50,
@@ -54,11 +71,11 @@ function getSystemSettings() {
   };
 }
 
-function registerUser(from, ref) {
-  const sdb = getSqlite();
+async function registerUser(from, ref) {
   const cleanId = String(from.id).trim();
 
-  let user = sdb.prepare("SELECT * FROM users WHERE telegram_id = ?").get(cleanId);
+  const userRes = await pool.query("SELECT * FROM users WHERE telegram_id = $1", [cleanId]);
+  let user = userRes.rows[0];
 
   if (!user) {
     const authToken = crypto.randomBytes(32).toString("hex");
@@ -69,43 +86,46 @@ function registerUser(from, ref) {
     if (ref) {
       const cleanRef = String(ref).replace("ref_", "").trim();
       if (cleanRef !== cleanId) {
-        const refUser = sdb.prepare(`
-          SELECT id, telegram_id, username, first_name 
-          FROM users 
-          WHERE telegram_id = ? OR referral_code = ? OR referral_code = ? OR CAST(id AS TEXT) = ?
-        `).get(cleanRef, cleanRef, `ref_${cleanRef}`, cleanRef);
-
-        if (refUser) {
-          referrerId = refUser.id;
-          referrerTgId = refUser.telegram_id;
+        const refRes = await pool.query(
+          `SELECT id, telegram_id, username, first_name 
+           FROM users 
+           WHERE telegram_id = $1 OR referral_code = $1 OR referral_code = $2 OR CAST(id AS TEXT) = $1 LIMIT 1`,
+          [cleanRef, `ref_${cleanRef}`]
+        );
+        if (refRes.rows.length > 0) {
+          referrerId = refRes.rows[0].id;
+          referrerTgId = refRes.rows[0].telegram_id;
         }
       }
     }
 
-    const sysSettings = getSystemSettings();
+    const sysSettings = await getSystemSettings();
     const startingBonus = sysSettings.welcome_bonus_usdt;
     const refReward = sysSettings.referral_reward_usdt;
 
-    sdb.prepare(`
-      INSERT INTO users (telegram_id, username, first_name, last_name, auth_token, balance_usdt, referral_code, referred_by_id, referral_reward_paid)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-    `).run(
-      cleanId,
-      from.username || `user_${cleanId}`,
-      from.first_name || 'User',
-      from.last_name || '',
-      authToken,
-      startingBonus,
-      refCode,
-      referrerId
+    const insertRes = await pool.query(
+      `INSERT INTO users (telegram_id, username, first_name, last_name, auth_token, balance_usdt, referral_code, referred_by_id, referral_reward_paid)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0)
+       RETURNING *`,
+      [
+        cleanId,
+        from.username || `user_${cleanId}`,
+        from.first_name || 'User',
+        from.last_name || '',
+        authToken,
+        startingBonus,
+        refCode,
+        referrerId
+      ]
     );
-
-    user = sdb.prepare("SELECT * FROM users WHERE telegram_id = ?").get(cleanId);
+    user = insertRes.rows[0];
 
     // Welcome registration bonus transaction
     const welcomeTxId = `tx_${Date.now()}_welcome_${cleanId}`;
-    sdb.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, 'task_reward', ?, 'Welcome Registration Bonus')")
-      .run(welcomeTxId, user.id, startingBonus);
+    await pool.query(
+      "INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES ($1, $2, 'task_reward', $3, 'Welcome Registration Bonus')",
+      [welcomeTxId, user.id, startingBonus]
+    );
 
     // Notify referrer if registered via referral link
     if (referrerTgId) {
@@ -117,24 +137,25 @@ function registerUser(from, ref) {
       });
     }
 
-    console.log(`[AUTH] Registered new account: ${user.username} (ID: ${user.telegram_id}) with balance ${startingBonus}`);
+    console.log(`[AUTH] Registered new account on Supabase: ${user.username} (ID: ${user.telegram_id}) with balance ${startingBonus}`);
   } else {
     // If user already existed but had no referrer, link them now if valid ref provided
     if (!user.referred_by_id && ref) {
       const cleanRef = String(ref).replace("ref_", "").trim();
       if (cleanRef !== cleanId) {
-        const refUser = sdb.prepare(`
-          SELECT id, telegram_id, username, first_name 
-          FROM users 
-          WHERE telegram_id = ? OR referral_code = ? OR referral_code = ? OR CAST(id AS TEXT) = ?
-        `).get(cleanRef, cleanRef, `ref_${cleanRef}`, cleanRef);
-
-        if (refUser && refUser.id !== user.id) {
-          sdb.prepare("UPDATE users SET referred_by_id = ?, referral_reward_paid = 0 WHERE id = ?").run(refUser.id, user.id);
+        const refRes = await pool.query(
+          `SELECT id, telegram_id, username, first_name 
+           FROM users 
+           WHERE telegram_id = $1 OR referral_code = $1 OR referral_code = $2 OR CAST(id AS TEXT) = $1 LIMIT 1`,
+          [cleanRef, `ref_${cleanRef}`]
+        );
+        if (refRes.rows.length > 0 && refRes.rows[0].id !== user.id) {
+          const refUser = refRes.rows[0];
+          await pool.query("UPDATE users SET referred_by_id = $1, referral_reward_paid = 0 WHERE id = $2", [refUser.id, user.id]);
           user.referred_by_id = refUser.id;
 
           const invitedName = from.first_name || (from.username ? `@${from.username}` : `User #${cleanId}`);
-          const sysSettings = getSystemSettings();
+          const sysSettings = await getSystemSettings();
           const refReward = sysSettings.referral_reward_usdt;
           callTelegram('sendMessage', {
             chat_id: refUser.telegram_id,
@@ -146,9 +167,10 @@ function registerUser(from, ref) {
     }
   }
 
-  // Live referral count directly from SQLite
-  const countRow = sdb.prepare("SELECT COUNT(*) as cnt FROM users WHERE referred_by_id = ?").get(user.id);
-  user.referral_count = countRow ? countRow.cnt : 0;
+  // Live referral count directly from Supabase
+  const countRes = await pool.query("SELECT COUNT(*) as cnt FROM users WHERE referred_by_id = $1", [user.id]);
+  user.referral_count = countRes.rows[0] ? Number(countRes.rows[0].cnt) : 0;
+  user.balance_usdt = Number(user.balance_usdt) || 0.00;
 
   return user;
 }
@@ -199,14 +221,13 @@ const adminTelegramIds = process.env.ADMIN_TELEGRAM_IDS
   ? process.env.ADMIN_TELEGRAM_IDS.split(',').map(s => s.trim()).filter(Boolean)
   : ['5778962075'];
 
-function isAdmin(telegramId) {
+async function isAdmin(telegramId) {
   if (!telegramId) return false;
   const clean = String(telegramId).trim();
   if (adminTelegramIds.includes(clean)) return true;
   try {
-    const sdb = getSqlite();
-    const row = sdb.prepare("SELECT id FROM admins WHERE telegram_id = ?").get(clean);
-    return Boolean(row);
+    const res = await pool.query("SELECT id FROM admins WHERE telegram_id = $1", [clean]);
+    return res.rows.length > 0;
   } catch (e) {
     return adminTelegramIds.includes(clean);
   }
@@ -249,7 +270,8 @@ async function handleMessage(msg) {
   // Broadcast Command (Admin Only) - supports /broadcast, /bc, /b with text, photo with caption, or replying to photo/text
   const isBroadcastCmd = /^\/(broadcast|bc|b)(\s+.*|$)/i.test(text);
   if (isBroadcastCmd) {
-    if (!isAdmin(from.id)) {
+    const isAuthorized = await isAdmin(from.id);
+    if (!isAuthorized) {
       await callTelegram('sendMessage', {
         chat_id: chatId,
         text: '⛔ <b>Unauthorized:</b> You do not have administrator permissions to broadcast.',
@@ -296,9 +318,8 @@ async function handleMessage(msg) {
       return;
     }
 
-    const sdb = getSqlite();
-    const rows = sdb.prepare("SELECT DISTINCT telegram_id FROM users WHERE telegram_id IS NOT NULL").all();
-    const userIds = rows.map(r => r.telegram_id).filter(Boolean);
+    const userRes = await pool.query("SELECT DISTINCT telegram_id FROM users WHERE telegram_id IS NOT NULL");
+    const userIds = userRes.rows.map(r => r.telegram_id).filter(Boolean);
 
     await callTelegram('sendMessage', {
       chat_id: chatId,
@@ -363,9 +384,9 @@ async function handleMessage(msg) {
     const parts = text.split(' ');
     const ref = parts.length > 1 && parts[1].startsWith('ref_') ? parts[1].replace('ref_', '') : null;
 
-    // Register user in database
-    const user = registerUser(from, ref);
-    const sysSettings = getSystemSettings();
+    // Register user in Supabase
+    const user = await registerUser(from, ref);
+    const sysSettings = await getSystemSettings();
     const welcomeBonus = (Number(sysSettings.welcome_bonus_usdt) || 2.0).toFixed(2);
     const prizePool = Number(sysSettings.prize_pool_usdt || 50000).toLocaleString();
     const minWithdraw = (Number(sysSettings.min_withdraw_usdt) || 15.0).toFixed(2);
@@ -434,7 +455,7 @@ function escapeHtml(str) {
 }
 
 (async () => {
-  console.log('=== STARTING TELEGRAM BOT POLLER ===');
+  console.log('=== STARTING TELEGRAM BOT POLLER (SUPABASE STRICT) ===');
   let me = null;
   while (!me || !me.ok) {
     try {
@@ -452,4 +473,3 @@ function escapeHtml(str) {
     await new Promise(r => setTimeout(r, 3000));
   }
 })();
-
