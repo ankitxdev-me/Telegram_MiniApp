@@ -5,9 +5,9 @@ const { spawn } = require('child_process');
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 let MINI_APP_URL = process.env.NEXT_PUBLIC_APP_URL || process.env.MINI_APP_URL || '';
-const X_HANDLE_URL = 'https://x.com/PresentsAirdrop';
-const YOUTUBE_URL = 'https://youtube.com/@thefoundereffect?si=BlNHpBZwOvo5KsrG';
-const TELEGRAM_CHANNEL_URL = 'https://t.me/officialAirdropPro';
+const X_HANDLE_URL = process.env.X_HANDLE_URL || 'https://x.com/binance';
+const YOUTUBE_URL = process.env.YOUTUBE_URL || 'https://youtube.com/@thefoundereffect?si=BlNHpBZwOvo5KsrG';
+const TELEGRAM_CHANNEL_URL = process.env.TELEGRAM_CHANNEL_URL || 'https://t.me/BinanceChristmasNews';
 
 // SQLite Store
 const dataDir = path.resolve(__dirname, '../../data');
