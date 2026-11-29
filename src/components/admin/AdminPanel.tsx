@@ -285,6 +285,11 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           showToast(adminCheckResult.error || "Cannot create task: Bot is not an Administrator in this channel!", "error");
           return;
         }
+      } else if (taskForm.mode === "link") {
+        if (!taskForm.url.trim()) {
+          showToast("Target URL is required for Visit Link tasks", "error");
+          return;
+        }
       }
 
       const action = editingTask ? "update_task" : "create_task";
@@ -795,10 +800,14 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       setTaskForm((prev) => ({ ...prev, mode: e.target.value }));
                       setAdminCheckResult(null);
                     }}
-                    className="w-full px-2.5 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                    disabled={editingTask && ["guild", "ad", "popup"].includes(editingTask.mode)}
+                    className="w-full px-2.5 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884] disabled:opacity-75"
                   >
                     <option value="join">Telegram Channel Join</option>
                     <option value="link">Visit Link / Website</option>
+                    {editingTask && editingTask.mode === "ad" && <option value="ad">In-App Video Ads</option>}
+                    {editingTask && editingTask.mode === "guild" && <option value="guild">In-App Country Guild</option>}
+                    {editingTask && editingTask.mode === "popup" && <option value="popup">In-App Sponsor Popup</option>}
                   </select>
                 </div>
               </div>
@@ -830,68 +839,82 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                 </div>
               </div>
 
-              <div>
-                <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between mb-1">
-                  <span>{taskForm.mode === "join" ? "Target Channel (@handle or link)" : "Target URL (https://...)"}</span>
-                  <span className="text-[10px] text-[#FFC247] font-bold">Required</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={taskForm.url}
-                  onChange={(e) => {
-                    setTaskForm((prev) => ({ ...prev, url: e.target.value }));
-                    setAdminCheckResult(null);
-                  }}
-                  placeholder={taskForm.mode === "join" ? "@MyChannel or https://t.me/MyChannel" : "https://x.com/... or https://..."}
-                  className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                />
+              {["join", "link"].includes(taskForm.mode) ? (
+                <div>
+                  <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between mb-1">
+                    <span>{taskForm.mode === "join" ? "Target Channel (@handle or link)" : "Target URL (https://...)"}</span>
+                    <span className="text-[10px] text-[#FFC247] font-bold">Required</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={taskForm.url}
+                    onChange={(e) => {
+                      setTaskForm((prev) => ({ ...prev, url: e.target.value }));
+                      setAdminCheckResult(null);
+                    }}
+                    placeholder={taskForm.mode === "join" ? "@MyChannel or https://t.me/MyChannel" : "https://x.com/... or https://..."}
+                    className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                  />
 
-                {taskForm.mode === "join" && (
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={handleCheckBotAdmin}
-                        disabled={isCheckingBotAdmin}
-                        className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FFC247] to-[#B87916] text-[#0B0808] font-bold text-[10.5px] active:scale-95 flex items-center gap-1 shadow"
-                      >
-                        {isCheckingBotAdmin ? (
-                          <>
-                            <span className="animate-spin inline-block w-3 h-3 border-2 border-black border-t-transparent rounded-full"></span>
-                            Checking Bot...
-                          </>
-                        ) : (
-                          <>🤖 Check If Bot Is Admin</>
-                        )}
-                      </button>
-                      <span className="text-[10px] text-[#8E7573]">Bot: @ChristmasWalletBot</span>
-                    </div>
-
-                    {adminCheckResult && (
-                      <div
-                        className={`p-2 rounded-xl border text-[11px] ${
-                          adminCheckResult.ok
-                            ? "bg-[#063B2A] border-[#00D884] text-[#00D884]"
-                            : "bg-[#391513] border-[#FF4D55] text-[#FF4D55]"
-                        }`}
-                      >
-                        {adminCheckResult.ok ? (
-                          <div className="flex items-center gap-1.5 font-semibold">
-                            <span>✅</span>
-                            <span>Verified: Bot is Admin in &quot;{adminCheckResult.title}&quot;</span>
-                          </div>
-                        ) : (
-                          <div className="space-y-0.5">
-                            <div className="font-bold">⚠️ Bot is NOT an Admin!</div>
-                            <div className="text-[10px] opacity-90">{adminCheckResult.error}</div>
-                          </div>
-                        )}
+                  {taskForm.mode === "join" && (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCheckBotAdmin}
+                          disabled={isCheckingBotAdmin}
+                          className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FFC247] to-[#B87916] text-[#0B0808] font-bold text-[10.5px] active:scale-95 flex items-center gap-1 shadow"
+                        >
+                          {isCheckingBotAdmin ? (
+                            <>
+                              <span className="animate-spin inline-block w-3 h-3 border-2 border-black border-t-transparent rounded-full"></span>
+                              Checking Bot...
+                            </>
+                          ) : (
+                            <>🤖 Check If Bot Is Admin</>
+                          )}
+                        </button>
+                        <span className="text-[10px] text-[#8E7573]">Bot: @ChristmasWalletBot</span>
                       </div>
-                    )}
+
+                      {adminCheckResult && (
+                        <div
+                          className={`p-2 rounded-xl border text-[11px] ${
+                            adminCheckResult.ok
+                              ? "bg-[#063B2A] border-[#00D884] text-[#00D884]"
+                              : "bg-[#391513] border-[#FF4D55] text-[#FF4D55]"
+                          }`}
+                        >
+                          {adminCheckResult.ok ? (
+                            <div className="flex items-center gap-1.5 font-semibold">
+                              <span>✅</span>
+                              <span>Verified: Bot is Admin in &quot;{adminCheckResult.title}&quot;</span>
+                            </div>
+                          ) : (
+                            <div className="space-y-0.5">
+                              <div className="font-bold">⚠️ Bot is NOT an Admin!</div>
+                              <div className="text-[10px] opacity-90">{adminCheckResult.error}</div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-[#A6B8AE] flex items-center gap-2.5">
+                  <span className="text-lg">📺</span>
+                  <div>
+                    <div className="font-bold text-white text-[11px]">
+                      {taskForm.mode === "ad" ? "In-App Rewarded Video Ads" : taskForm.mode === "guild" ? "In-App Country Guild" : "In-App Feature"}
+                    </div>
+                    <div className="text-[10.5px] text-[#8E7573] mt-0.5">
+                      Managed directly by in-app code (Monetag / Adsgram). No channel or external URL required.
+                    </div>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               <div>
                 <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Description (Optional)</label>
