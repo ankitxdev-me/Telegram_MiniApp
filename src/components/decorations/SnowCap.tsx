@@ -11,7 +11,7 @@ export function SnowCap({ className = "", variant = "card" }: SnowCapProps) {
   if (variant === "nav") {
     return (
       <div
-        className={`absolute top-0 left-0 right-0 h-[10px] pointer-events-none overflow-hidden z-20 ${className}`}
+        className={`absolute top-0 left-0 right-0 h-[10px] pointer-events-none overflow-hidden z-10 ${className}`}
         aria-hidden="true"
       >
         <svg
