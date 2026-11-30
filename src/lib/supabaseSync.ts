@@ -48,6 +48,8 @@ export async function syncUserToSupabase(user: any) {
          streak = EXCLUDED.streak,
          completed_days = EXCLUDED.completed_days,
          last_checkin_date = EXCLUDED.last_checkin_date,
+         referral_code = EXCLUDED.referral_code,
+         referred_by_id = EXCLUDED.referred_by_id,
          referral_reward_paid = EXCLUDED.referral_reward_paid,
          last_active_at = NOW()`,
       [
@@ -72,6 +74,33 @@ export async function syncUserToSupabase(user: any) {
     );
   } catch (err: any) {
     console.warn("[SUPABASE SYNC USER ERROR]", err.message);
+  }
+}
+
+/**
+ * Asynchronously synchronizes user task progress & claim state to Supabase
+ */
+export async function syncUserTaskToSupabase(
+  userId: number,
+  taskId: number,
+  state: string,
+  adsDone = 0,
+  linksDone = 0
+) {
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (user_id, task_id) DO UPDATE SET
+         state = EXCLUDED.state,
+         ads_done = EXCLUDED.ads_done,
+         links_done = EXCLUDED.links_done,
+         updated_at = NOW()`,
+      [userId, taskId, state, adsDone, linksDone]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE SYNC USER_TASK ERROR]", err.message);
   }
 }
 
@@ -296,6 +325,8 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
           streak = excluded.streak,
           completed_days = excluded.completed_days,
           last_checkin_date = excluded.last_checkin_date,
+          referral_code = excluded.referral_code,
+          referred_by_id = excluded.referred_by_id,
           referral_reward_paid = excluded.referral_reward_paid
       `);
 
@@ -479,6 +510,46 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
         }
       } catch (e: any) {
         console.warn("[SUPABASE] Streak config hydration note:", e.message);
+      }
+
+      // 8. User Tasks (Claimed/Completed tasks state)
+      try {
+        const utRes = await client.query("SELECT * FROM user_tasks");
+        if (utRes.rows.length > 0) {
+          const insertUT = sdb.prepare(`
+            INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id, task_id) DO UPDATE SET
+              state = excluded.state,
+              ads_done = excluded.ads_done,
+              links_done = excluded.links_done,
+              updated_at = excluded.updated_at
+          `);
+          for (const ut of utRes.rows) {
+            insertUT.run(
+              Number(ut.user_id),
+              Number(ut.task_id),
+              String(ut.state || "available"),
+              Number(ut.ads_done) || 0,
+              Number(ut.links_done) || 0,
+              ut.updated_at ? new Date(ut.updated_at).toISOString() : new Date().toISOString()
+            );
+          }
+          console.log(`[SUPABASE] Hydrated ${utRes.rows.length} user_task records from Supabase.`);
+        }
+      } catch (e: any) {
+        console.warn("[SUPABASE] User tasks hydration note:", e.message);
+      }
+
+      // 9. Synchronize & recalculate country guild members and points
+      try {
+        sdb.exec(`
+          UPDATE countries SET 
+            members = (SELECT COUNT(*) FROM users WHERE country_code = countries.code),
+            points = COALESCE((SELECT SUM(country_points) FROM users WHERE country_code = countries.code), 0);
+        `);
+      } catch (e: any) {
+        console.warn("[SUPABASE] Country recalculation note:", e.message);
       }
 
       console.log(`[SUPABASE] Hydration SUCCESS: loaded data from Supabase.`);

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sqliteDB, isAdminTelegramId, verifyTelegramAuth } from "@/lib/sqlite";
+import { sqliteDB, isAdminTelegramId, verifyTelegramAuth, ensureHydrated } from "@/lib/sqlite";
 import { verifyUserJoinedChannel } from "@/lib/telegram";
 import { syncUserToSupabase, syncTransactionToSupabase, syncWithdrawalToSupabase } from "@/lib/supabaseSync";
 
@@ -66,6 +66,7 @@ function getStandardPayload(targetUserId: number, updatedUser?: any) {
 
 export async function POST(req: Request) {
   try {
+    await ensureHydrated();
     const body = await req.json();
     const { action, userId, telegramId, sessionToken, data } = body;
 
@@ -86,7 +87,7 @@ export async function POST(req: Request) {
         if (user) {
           targetUserId = user.id;
         } else {
-          const reg = sqliteDB.authenticateOrRegister(tgId, {
+          const reg = await sqliteDB.authenticateOrRegister(tgId, {
             username: authResult.user.username,
             first_name: authResult.user.first_name,
             last_name: authResult.user.last_name,

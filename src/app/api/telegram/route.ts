@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import dns from "node:dns";
-import { sqliteDB, isAdminTelegramId } from "@/lib/sqlite";
+import { sqliteDB, isAdminTelegramId, ensureHydrated } from "@/lib/sqlite";
 import { syncUserToSupabase } from "@/lib/supabaseSync";
 
 try {
@@ -101,6 +101,7 @@ export async function GET(req: Request) {
 // POST /api/telegram: Incoming Telegram webhook events
 export async function POST(req: Request) {
   try {
+    await ensureHydrated();
     const update = await req.json();
 
     if (!update || !update.message) {
@@ -235,8 +236,8 @@ export async function POST(req: Request) {
       const parts = text.split(" ");
       const ref = parts.length > 1 && parts[1].startsWith("ref_") ? parts[1].replace("ref_", "") : (parts[1] || null);
 
-      // Authenticate or register in SQLite database
-      const { user } = sqliteDB.authenticateOrRegister(String(from.id), {
+      // Authenticate or register in SQLite database (with cloud restore & ledger verification)
+      const { user } = await sqliteDB.authenticateOrRegister(String(from.id), {
         username: from.username,
         first_name: from.first_name,
         last_name: from.last_name,

@@ -10,7 +10,9 @@ try {
 import { sendTelegramMessage } from "@/lib/telegram";
 import {
   pullFromSupabase,
+  getSupabasePool,
   syncUserToSupabase,
+  syncUserTaskToSupabase,
   syncTransactionToSupabase,
   syncWithdrawalToSupabase,
   syncAdminToSupabase,
@@ -30,6 +32,15 @@ if (!fs.existsSync(dataDir)) {
 const dbPath = path.join(dataDir, "christmas_wallet.sqlite");
 
 let dbInstance: DatabaseSync | null = null;
+let hydrationPromise: Promise<boolean> | null = null;
+
+export function ensureHydrated(): Promise<boolean> {
+  const db = getDB();
+  if (!hydrationPromise) {
+    hydrationPromise = pullFromSupabase(db);
+  }
+  return hydrationPromise;
+}
 
 function getDB(): DatabaseSync {
   if (!process.env.DATABASE_URL) {
@@ -44,7 +55,9 @@ function getDB(): DatabaseSync {
       dbInstance.exec("PRAGMA foreign_keys = ON;");
       initSchema(dbInstance);
 
-      pullFromSupabase(dbInstance).catch((e) => console.warn("[SUPABASE] Hydrate warning:", e?.message));
+      if (!hydrationPromise) {
+        hydrationPromise = pullFromSupabase(dbInstance);
+      }
     } catch (e: any) {
       console.warn("Database initialization notice:", e?.message);
     }
@@ -347,7 +360,7 @@ export const sqliteDB = {
     }
   },
 
-  authenticateOrRegister: (telegramId: string, profile?: { username?: string; first_name?: string; last_name?: string; ref?: string }) => {
+  authenticateOrRegister: async (telegramId: string, profile?: { username?: string; first_name?: string; last_name?: string; ref?: string }) => {
     const db = getDB();
     const cleanId = String(telegramId).trim();
     const sysSettings = sqliteDB.getSystemSettings();
@@ -355,6 +368,54 @@ export const sqliteDB = {
     const refReward = sysSettings.referral_reward_usdt;
     const findStmt = db.prepare("SELECT * FROM users WHERE telegram_id = ?");
     let user = findStmt.get(cleanId) as unknown as UserRow | undefined;
+
+    // Safety check: if user not found in local SQLite, query Supabase FIRST before registering as new!
+    if (!user && process.env.DATABASE_URL) {
+      try {
+        const pool = getSupabasePool();
+        const sRes = await pool.query("SELECT * FROM users WHERE telegram_id = $1", [cleanId]);
+        if (sRes.rows.length > 0) {
+          const su = sRes.rows[0];
+          db.prepare(`
+            INSERT INTO users (id, telegram_id, username, first_name, last_name, auth_token, balance_usdt, country_code, country_name, country_rank, country_points, streak, completed_days, last_checkin_date, referral_code, referred_by_id, referral_reward_paid)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (telegram_id) DO UPDATE SET
+              balance_usdt = excluded.balance_usdt,
+              country_code = excluded.country_code,
+              country_name = excluded.country_name,
+              country_rank = excluded.country_rank,
+              country_points = excluded.country_points,
+              streak = excluded.streak,
+              completed_days = excluded.completed_days,
+              last_checkin_date = excluded.last_checkin_date,
+              referral_code = excluded.referral_code,
+              referred_by_id = excluded.referred_by_id,
+              referral_reward_paid = excluded.referral_reward_paid
+          `).run(
+            Number(su.id),
+            String(su.telegram_id),
+            su.username ?? null,
+            su.first_name ?? null,
+            su.last_name ?? null,
+            su.auth_token ?? ("tok_" + su.telegram_id),
+            Number(su.balance_usdt) || 2.0,
+            su.country_code ?? null,
+            su.country_name ?? null,
+            Number(su.country_rank) || 1,
+            Number(su.country_points) || 0,
+            Number(su.streak) || 0,
+            Number(su.completed_days) || 0,
+            su.last_checkin_date ?? null,
+            su.referral_code ?? ("ref_" + su.telegram_id),
+            su.referred_by_id ? Number(su.referred_by_id) : null,
+            su.referral_reward_paid ? Number(su.referral_reward_paid) : 0
+          );
+          user = findStmt.get(cleanId) as unknown as UserRow;
+        }
+      } catch (err: any) {
+        console.warn("[AUTH] Error checking Supabase for existing user:", err.message);
+      }
+    }
 
     if (!user) {
       const authToken = crypto.randomBytes(32).toString("hex");
@@ -458,6 +519,24 @@ export const sqliteDB = {
       syncUserToSupabase(user);
     }
 
+    // Ledger balance reconciliation: ensure balance is never less than transaction ledger sum
+    try {
+      const txSumRow = db.prepare(`
+        SELECT COALESCE(SUM(CASE 
+          WHEN type = 'withdrawal_debit' THEN -amount_usdt 
+          ELSE amount_usdt 
+        END), 0) as total
+        FROM transactions WHERE user_id = ?
+      `).get(user.id) as any;
+      const ledgerBalance = Math.max(0, Math.round((Number(txSumRow?.total) || 0) * 100) / 100);
+      if (ledgerBalance > Number(user.balance_usdt)) {
+        console.log(`[LEDGER RECONCILE] Restoring user ${user.telegram_id} balance from ${user.balance_usdt} to ledger total ${ledgerBalance} USDT`);
+        db.prepare("UPDATE users SET balance_usdt = ? WHERE id = ?").run(ledgerBalance, user.id);
+        user.balance_usdt = ledgerBalance;
+        syncUserToSupabase(user);
+      }
+    } catch {}
+
     const sessionToken = crypto.randomBytes(32).toString("hex");
     const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").run(sessionToken, user.id, expiresAt);
@@ -485,6 +564,23 @@ export const sqliteDB = {
   getUserById: (userId: number): UserRow | null => {
     const db = getDB();
     const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as unknown as UserRow | undefined;
+    if (user) {
+      try {
+        const txSumRow = db.prepare(`
+          SELECT COALESCE(SUM(CASE 
+            WHEN type = 'withdrawal_debit' THEN -amount_usdt 
+            ELSE amount_usdt 
+          END), 0) as total
+          FROM transactions WHERE user_id = ?
+        `).get(user.id) as any;
+        const ledgerBalance = Math.max(0, Math.round((Number(txSumRow?.total) || 0) * 100) / 100);
+        if (ledgerBalance > Number(user.balance_usdt)) {
+          db.prepare("UPDATE users SET balance_usdt = ? WHERE id = ?").run(ledgerBalance, user.id);
+          user.balance_usdt = ledgerBalance;
+          syncUserToSupabase(user);
+        }
+      } catch {}
+    }
     return user || null;
   },
 
@@ -492,6 +588,23 @@ export const sqliteDB = {
     const db = getDB();
     const cleanId = String(telegramId).trim();
     const user = db.prepare("SELECT * FROM users WHERE telegram_id = ?").get(cleanId) as unknown as UserRow | undefined;
+    if (user) {
+      try {
+        const txSumRow = db.prepare(`
+          SELECT COALESCE(SUM(CASE 
+            WHEN type = 'withdrawal_debit' THEN -amount_usdt 
+            ELSE amount_usdt 
+          END), 0) as total
+          FROM transactions WHERE user_id = ?
+        `).get(user.id) as any;
+        const ledgerBalance = Math.max(0, Math.round((Number(txSumRow?.total) || 0) * 100) / 100);
+        if (ledgerBalance > Number(user.balance_usdt)) {
+          db.prepare("UPDATE users SET balance_usdt = ? WHERE id = ?").run(ledgerBalance, user.id);
+          user.balance_usdt = ledgerBalance;
+          syncUserToSupabase(user);
+        }
+      } catch {}
+    }
     return user || null;
   },
 
@@ -624,6 +737,7 @@ export const sqliteDB = {
         updated_at = CURRENT_TIMESTAMP
     `);
     upsertStmt.run(userId, taskId, state, adsDone, linksDone);
+    syncUserTaskToSupabase(userId, taskId, state, adsDone, linksDone);
   },
 
   addPoints: (userId: number, points: number) => {

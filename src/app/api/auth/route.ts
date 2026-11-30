@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sqliteDB, verifyTelegramAuth, isAdminTelegramId } from "@/lib/sqlite";
+import { sqliteDB, verifyTelegramAuth, isAdminTelegramId, ensureHydrated } from "@/lib/sqlite";
 import { syncUserToSupabase } from "@/lib/supabaseSync";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +8,7 @@ const BOT_TOKEN = process.env.BOT_TOKEN || "";
 
 export async function POST(req: Request) {
   try {
+    await ensureHydrated();
     const body = await req.json();
     const { initData, sessionToken: clientSessionToken, telegramId, username, firstName, lastName, ref } = body;
 
@@ -62,8 +63,8 @@ export async function POST(req: Request) {
       );
     }
 
-    // Authenticate or register in SQLite database
-    const { user: registeredUser, sessionToken } = sqliteDB.authenticateOrRegister(targetTelegramId, {
+    // Authenticate or register in SQLite database (with cloud restore & ledger verification)
+    const { user: registeredUser, sessionToken } = await sqliteDB.authenticateOrRegister(targetTelegramId, {
       username: targetUsername,
       first_name: targetFirstName,
       last_name: targetLastName,
