@@ -157,7 +157,27 @@ export async function POST(req: Request) {
           } else {
             // User is confirmed member! Keep state marked as done
             sqliteDB.updateUserTask(targetUserId, task.id, "done", 0, 1);
+
+            // AUTO-REWARD: If not already rewarded for this task, reward user immediately
+            const existingTx = sqliteDB.getUserTransactions(targetUserId).find(
+              (t: any) => t.type === "task_reward" && t.description === task.title
+            );
+            if (!existingTx) {
+              const rewardUsdt = Number(task.reward_usdt) || 0.20;
+              const rewardPoints = Number(task.reward_points) || 5;
+              if (rewardUsdt > 0) {
+                sqliteDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
+              }
+              if (rewardPoints > 0) {
+                sqliteDB.addPoints(targetUserId, rewardPoints);
+              }
+            }
           }
+        }
+
+        if (missingChannels.length === 0) {
+          // All mandatory channels completed - check & award referrer if applicable
+          await sqliteDB.checkAndAwardReferralReward(targetUserId);
         }
 
         if (missingChannels.length > 0) {
@@ -328,10 +348,13 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
       }
 
-      // Check if already completed!
+      // Check if already completed AND already rewarded!
       const userTasks = sqliteDB.getUserTasks(targetUserId);
       const existingUt = userTasks.find((ut: any) => ut.id === task.id);
-      if (existingUt && (existingUt.user_state === "done" || existingUt.state === "done")) {
+      const existingTx = sqliteDB.getUserTransactions(targetUserId).find(
+        (t: any) => t.type === "task_reward" && t.description === task.title
+      );
+      if (existingUt && (existingUt.user_state === "done" || existingUt.state === "done") && existingTx) {
         return NextResponse.json({ ok: false, error: "This channel task has already been completed and rewarded!" }, { status: 400 });
       }
 
@@ -357,10 +380,6 @@ export async function POST(req: Request) {
       // Member confirmed! Check if already rewarded previously
       const rewardUsdt = Number(task.reward_usdt) || 0.20;
       const rewardPoints = Number(task.reward_points) || 5;
-
-      const existingTx = sqliteDB.getUserTransactions(targetUserId).find(
-        (t: any) => t.type === "task_reward" && t.description === task.title
-      );
 
       sqliteDB.updateUserTask(targetUserId, Number(taskId), "done", 0, 1);
       if (!existingTx) {
@@ -406,7 +425,7 @@ export async function POST(req: Request) {
 
     if (action === "withdraw") {
       const { wallet } = data || {};
-      const result = sqliteDB.requestWithdrawal(targetUserId, wallet || "0x0000000000000000000000000000000000000000", 0.15);
+      const result = sqliteDB.requestWithdrawal(targetUserId, wallet || "0x0000000000000000000000000000000000000000");
       return NextResponse.json({
         ok: true,
         result,

@@ -81,10 +81,7 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
 
   let subText = "";
   if (task.mode === "join") {
-    subText =
-      task.state === "pending"
-        ? "Joined? Tap Verify to claim reward"
-        : task.description || "Mandatory: Join channel to unlock referral rewards";
+    subText = "Join channel & tap Verify to claim reward";
   } else if (task.mode === "guild" || task.id === 104) {
     subText =
       task.state === "done"
@@ -160,17 +157,35 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
             <span className="w-2.5 h-2.5 border-2 border-amber-300 border-t-transparent rounded-full animate-spin" />
             <span>{visitingCountdown}s</span>
           </Button>
+        ) : task.mode === "join" ? (
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openTelegramChannel(task.url);
+              }}
+              className="text-[11.5px] text-[var(--g)] font-bold px-2 py-1.5 rounded-[10px] bg-[rgba(0,216,132,0.12)] border border-[rgba(0,216,132,0.35)] hover:bg-[rgba(0,216,132,0.25)] active:scale-95 transition-all flex items-center gap-0.5"
+              title="Open channel in Telegram"
+            >
+              <span>Join</span>
+              <span className="text-[10px]">↗</span>
+            </button>
+            <Button
+              variant="sm"
+              onClick={(e) => onAction({ ...task, state: "pending" }, e)}
+              className="font-black px-3 py-1.5 shadow-sm text-[12px]"
+            >
+              Verify
+            </Button>
+          </div>
         ) : (
           <Button
             variant="sm"
             onClick={(e) => onAction(task, e)}
-            className={task.mode === "join" && task.state === "pending" ? "animate-pulse" : ""}
+            className=""
           >
-            {task.mode === "join"
-              ? task.state === "pending"
-                ? "Verify"
-                : "Join"
-              : task.mode === "guild" || task.id === 104
+            {task.mode === "guild" || task.id === 104
               ? hasCountry
                 ? "Claim"
                 : "Join"

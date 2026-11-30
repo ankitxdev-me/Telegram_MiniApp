@@ -541,6 +541,50 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
         console.warn("[SUPABASE] User tasks hydration note:", e.message);
       }
 
+      // 8b. Reconcile missing task rewards for hydrated users
+      try {
+        const allUsers = sdb.prepare("SELECT id FROM users").all() as any[];
+        for (const u of allUsers) {
+          const completedTasks = sdb.prepare(`
+            SELECT t.id, t.title, t.reward_usdt, t.reward_points, t.mode, ut.state
+            FROM tasks t
+            JOIN user_tasks ut ON t.id = ut.task_id
+            WHERE ut.user_id = ? AND ut.state = 'done'
+          `).all(u.id) as any[];
+
+          const userTxs = sdb.prepare("SELECT type, description, amount_usdt FROM transactions WHERE user_id = ?").all(u.id) as any[];
+
+          let addedUsdt = 0;
+          let addedPoints = 0;
+
+          for (const t of completedTasks) {
+            const hasTx = userTxs.some((tx: any) => tx.type === "task_reward" && tx.description === t.title);
+            if (!hasTx) {
+              const rewardUsdt = Number(t.reward_usdt) || 0;
+              const rewardPoints = Number(t.reward_points) || 0;
+              if (rewardUsdt > 0 || rewardPoints > 0) {
+                const txId = `tx_${Date.now()}_task_${t.id}_${Math.random().toString(36).substring(2, 6)}`;
+                if (rewardUsdt > 0) {
+                  sdb.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, 'task_reward', ?, ?)")
+                    .run(txId, u.id, rewardUsdt, t.title);
+                  addedUsdt += rewardUsdt;
+                }
+                if (rewardPoints > 0) {
+                  addedPoints += rewardPoints;
+                }
+              }
+            }
+          }
+
+          if (addedUsdt > 0 || addedPoints > 0) {
+            sdb.prepare("UPDATE users SET balance_usdt = ROUND(balance_usdt + ?, 2), country_points = country_points + ? WHERE id = ?")
+              .run(addedUsdt, addedPoints, u.id);
+          }
+        }
+      } catch (e: any) {
+        console.warn("[SUPABASE] Task reward reconciliation note:", e.message);
+      }
+
       // 9. Synchronize & recalculate country guild members and points
       try {
         sdb.exec(`

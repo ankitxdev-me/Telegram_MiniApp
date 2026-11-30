@@ -360,6 +360,56 @@ export const sqliteDB = {
     }
   },
 
+  reconcileUserTaskRewards: (userId: number) => {
+    const db = getDB();
+    try {
+      const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as any;
+      if (!user) return;
+
+      const completedTasks = db.prepare(`
+        SELECT t.id, t.title, t.reward_usdt, t.reward_points, t.mode, ut.state
+        FROM tasks t
+        JOIN user_tasks ut ON t.id = ut.task_id
+        WHERE ut.user_id = ? AND ut.state = 'done'
+      `).all(userId) as any[];
+
+      const userTxs = db.prepare("SELECT type, description, amount_usdt FROM transactions WHERE user_id = ?").all(userId) as any[];
+
+      let addedUsdt = 0;
+      let addedPoints = 0;
+
+      for (const t of completedTasks) {
+        const hasTx = userTxs.some((tx: any) => tx.type === "task_reward" && tx.description === t.title);
+        if (!hasTx) {
+          const rewardUsdt = Number(t.reward_usdt) || 0;
+          const rewardPoints = Number(t.reward_points) || 0;
+          if (rewardUsdt > 0 || rewardPoints > 0) {
+            const txId = `tx_${Date.now()}_task_${t.id}_${Math.random().toString(36).substring(2, 6)}`;
+            if (rewardUsdt > 0) {
+              db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES (?, ?, 'task_reward', ?, ?)")
+                .run(txId, userId, rewardUsdt, t.title);
+              addedUsdt += rewardUsdt;
+              syncTransactionToSupabase({ id: txId, user_id: userId, type: "task_reward", amount_usdt: rewardUsdt, description: t.title });
+            }
+            if (rewardPoints > 0) {
+              addedPoints += rewardPoints;
+            }
+          }
+        }
+      }
+
+      if (addedUsdt > 0 || addedPoints > 0) {
+        console.log(`[RETROACTIVE RECONCILE] User ${userId} auto-credited +${addedUsdt} USDT and +${addedPoints} points for completed tasks`);
+        db.prepare("UPDATE users SET balance_usdt = ROUND(balance_usdt + ?, 2), country_points = country_points + ? WHERE id = ?")
+          .run(addedUsdt, addedPoints, userId);
+        const updated = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as any;
+        if (updated) syncUserToSupabase(updated);
+      }
+    } catch (err: any) {
+      console.warn("[RECONCILE] Error reconciling user task rewards:", err?.message);
+    }
+  },
+
   authenticateOrRegister: async (telegramId: string, profile?: { username?: string; first_name?: string; last_name?: string; ref?: string }) => {
     const db = getDB();
     const cleanId = String(telegramId).trim();
@@ -519,6 +569,9 @@ export const sqliteDB = {
       syncUserToSupabase(user);
     }
 
+    // Auto-credit any completed tasks that are missing transaction records
+    sqliteDB.reconcileUserTaskRewards(user.id);
+
     // Ledger balance reconciliation: ensure balance is never less than transaction ledger sum
     try {
       const txSumRow = db.prepare(`
@@ -566,6 +619,7 @@ export const sqliteDB = {
     const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as unknown as UserRow | undefined;
     if (user) {
       try {
+        sqliteDB.reconcileUserTaskRewards(user.id);
         const txSumRow = db.prepare(`
           SELECT COALESCE(SUM(CASE 
             WHEN type = 'withdrawal_debit' THEN -amount_usdt 
@@ -623,12 +677,14 @@ export const sqliteDB = {
   getReferralStats: (userId: number) => {
     const db = getDB();
     const countRow = db.prepare("SELECT COUNT(*) as cnt FROM users WHERE referred_by_id = ?").get(userId) as any;
+    const refCount = countRow?.cnt || 0;
     const earnedRow = db.prepare("SELECT COALESCE(SUM(amount_usdt), 0) as total FROM transactions WHERE user_id = ? AND type = 'referral_reward'").get(userId) as any;
     const pendingRow = db.prepare("SELECT COUNT(*) as cnt FROM users WHERE referred_by_id = ? AND (referral_reward_paid = 0 OR referral_reward_paid IS NULL)").get(userId) as any;
     return {
-      referral_count: countRow?.cnt || 0,
-      referral_earned: earnedRow?.total || 0,
-      referral_pending: pendingRow?.cnt || 0,
+      referral_count: refCount,
+      // If user has 0 referrals, referral_earned MUST strictly be 0
+      referral_earned: refCount === 0 ? 0 : Number(earnedRow?.total || 0),
+      referral_pending: refCount === 0 ? 0 : (pendingRow?.cnt || 0),
     };
   },
 
@@ -1009,7 +1065,10 @@ export const sqliteDB = {
     const rows = db.prepare(`
       SELECT u.id, u.username, u.first_name, u.last_name, u.country_code, u.balance_usdt,
         (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) as referrals,
-        COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0) as earned_usdt
+        (CASE 
+          WHEN (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) = 0 THEN 0
+          ELSE COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0)
+        END) as earned_usdt
       FROM users u
       ORDER BY referrals DESC, u.balance_usdt DESC
       LIMIT 20
@@ -1030,7 +1089,10 @@ export const sqliteDB = {
     const rows = db.prepare(`
       SELECT u.id, u.username, u.first_name, u.last_name, u.country_code, u.balance_usdt,
         (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) as referrals,
-        COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0) as earned_usdt
+        (CASE 
+          WHEN (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) = 0 THEN 0
+          ELSE COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0)
+        END) as earned_usdt
       FROM users u
       WHERE u.country_code = ?
       ORDER BY referrals DESC, u.balance_usdt DESC
