@@ -21,7 +21,11 @@ if (!process.env.DATABASE_URL && fs.existsSync(path.resolve(__dirname, '../../.e
   } catch (e) {}
 }
 
-const BOT_TOKEN = process.env.BOT_TOKEN || '';
+if (!process.env.BOT_TOKEN) {
+  console.error("FATAL: BOT_TOKEN is missing. Telegram bot requires BOT_TOKEN environment variable.");
+  process.exit(1);
+}
+const BOT_TOKEN = process.env.BOT_TOKEN;
 let MINI_APP_URL = process.env.NEXT_PUBLIC_APP_URL || process.env.MINI_APP_URL || '';
 const X_HANDLE_URL = process.env.X_HANDLE_URL || 'https://x.com/binance';
 const YOUTUBE_URL = process.env.YOUTUBE_URL || 'https://youtube.com/@thefoundereffect?si=BlNHpBZwOvo5KsrG';
@@ -216,20 +220,20 @@ async function initMenuButton() {
   console.log('[BOT] Menu button configured:', res.ok ? 'SUCCESS' : res.description);
 }
 
-// Check if sender is an authorized admin
+// Check if sender is an authorized admin strictly from environment or database
 const adminTelegramIds = process.env.ADMIN_TELEGRAM_IDS
   ? process.env.ADMIN_TELEGRAM_IDS.split(',').map(s => s.trim()).filter(Boolean)
-  : ['5778962075'];
+  : [];
 
 async function isAdmin(telegramId) {
   if (!telegramId) return false;
   const clean = String(telegramId).trim();
-  if (adminTelegramIds.includes(clean)) return true;
+  if (adminTelegramIds.length > 0 && adminTelegramIds.includes(clean)) return true;
   try {
     const res = await pool.query("SELECT id FROM admins WHERE telegram_id = $1", [clean]);
     return res.rows.length > 0;
   } catch (e) {
-    return adminTelegramIds.includes(clean);
+    return adminTelegramIds.length > 0 && adminTelegramIds.includes(clean);
   }
 }
 

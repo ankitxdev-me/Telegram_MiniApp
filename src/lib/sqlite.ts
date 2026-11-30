@@ -170,18 +170,20 @@ function initSchema(db: DatabaseSync) {
     );
   `);
 
-  // Initialize master admin in database if not present
+  // Initialize master admin in database strictly if ADMIN_TELEGRAM_IDS is set
   try {
     const envAdminIds = process.env.ADMIN_TELEGRAM_IDS
       ? process.env.ADMIN_TELEGRAM_IDS.split(",").map((s) => s.trim()).filter(Boolean)
       : [];
-    const masterAdminId = envAdminIds.length > 0 ? envAdminIds[0] : "5778962075";
-    const masterRow = db.prepare("SELECT id FROM admins WHERE telegram_id = ?").get(masterAdminId);
-    if (!masterRow) {
-      db.prepare(`
-        INSERT INTO admins (telegram_id, username, display_name, role, added_by)
-        VALUES (?, 'master_admin', 'Master Admin', 'master', 'code')
-      `).run(masterAdminId);
+    if (envAdminIds.length > 0) {
+      const masterAdminId = envAdminIds[0];
+      const masterRow = db.prepare("SELECT id FROM admins WHERE telegram_id = ?").get(masterAdminId);
+      if (!masterRow) {
+        db.prepare(`
+          INSERT INTO admins (telegram_id, username, display_name, role, added_by)
+          VALUES (?, 'master_admin', 'Master Admin', 'master', 'env')
+        `).run(masterAdminId);
+      }
     }
   } catch (e: any) {
     console.warn("Notice seeding master admin:", e?.message);
@@ -1329,26 +1331,30 @@ export const sqliteDB = {
     const rows = db.prepare("SELECT DISTINCT telegram_id FROM users WHERE telegram_id IS NOT NULL").all() as any[];
     return rows.map((r) => String(r.telegram_id)).filter(Boolean);
   },
+
+  getMasterAdminIds: (): string[] => {
+    return MASTER_ADMIN_TELEGRAM_IDS;
+  },
 };
 
-// Master Admin Telegram IDs dynamically read from environment
+// Master Admin Telegram IDs dynamically and strictly read from environment ONLY
 const rawEnvAdmins = process.env.ADMIN_TELEGRAM_IDS
   ? process.env.ADMIN_TELEGRAM_IDS.split(",").map((s) => s.trim()).filter(Boolean)
   : [];
-export const MASTER_ADMIN_TELEGRAM_IDS = rawEnvAdmins.length > 0 ? rawEnvAdmins : ["5778962075"];
+export const MASTER_ADMIN_TELEGRAM_IDS = rawEnvAdmins;
 
 // Backward compatible alias
 export const ADMIN_TELEGRAM_IDS = MASTER_ADMIN_TELEGRAM_IDS;
 
 export function isMasterAdmin(telegramId: number | string | null | undefined): boolean {
-  if (!telegramId) return false;
+  if (!telegramId || MASTER_ADMIN_TELEGRAM_IDS.length === 0) return false;
   return MASTER_ADMIN_TELEGRAM_IDS.includes(String(telegramId).trim());
 }
 
 export function isAdminTelegramId(telegramId: number | string | null | undefined): boolean {
   if (!telegramId) return false;
   const clean = String(telegramId).trim();
-  if (MASTER_ADMIN_TELEGRAM_IDS.includes(clean)) return true;
+  if (MASTER_ADMIN_TELEGRAM_IDS.length > 0 && MASTER_ADMIN_TELEGRAM_IDS.includes(clean)) return true;
   try {
     const db = getDB();
     const row = db.prepare("SELECT id FROM admins WHERE telegram_id = ?").get(clean);

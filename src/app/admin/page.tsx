@@ -81,7 +81,7 @@ export default function AdminPage() {
         </div>
         <h1 className="text-xl font-extrabold text-white">Access Denied</h1>
         <p className="text-xs text-[#A6B8AE] mt-2 max-w-xs leading-relaxed">
-          This panel is restricted exclusively to the system administrator (ID: 5778962075).
+          This panel is restricted exclusively to authorized system administrators.
         </p>
         <button
           onClick={() => router.push("/")}

@@ -8,15 +8,12 @@ export const dynamic = "force-dynamic";
 
 const BOT_TOKEN = process.env.BOT_TOKEN || "";
 const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY || "";
-const MASTER_ADMIN_CODE = process.env.MASTER_ADMIN_CODE || process.env.ADMIN_SECRET_KEY || "CHRISTMAS-MASTER-2026";
+const MASTER_ADMIN_CODE = (process.env.MASTER_ADMIN_CODE || process.env.ADMIN_SECRET_KEY || "").trim();
 
 function isValidMasterCode(code?: string | null): boolean {
-  if (!code) return false;
+  if (!code || !MASTER_ADMIN_CODE) return false;
   const clean = String(code).trim();
-  if (MASTER_ADMIN_CODE && clean === MASTER_ADMIN_CODE.trim()) return true;
-  if (ADMIN_SECRET_KEY && clean === ADMIN_SECRET_KEY.trim()) return true;
-  if (clean === "CHRISTMAS-MASTER-2026") return true;
-  return false;
+  return clean === MASTER_ADMIN_CODE;
 }
 
 function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): { ok: boolean; adminId?: string; requiresMasterCode?: boolean; error?: string } {
@@ -120,7 +117,7 @@ export async function GET(req: Request) {
 
     if (tab === "admins") {
       const admins = sqliteDB.adminGetAllAdmins();
-      return NextResponse.json({ ok: true, admins, masterAdmins: ["5778962075"] });
+      return NextResponse.json({ ok: true, admins, masterAdmins: sqliteDB.getMasterAdminIds() });
     }
 
     if (tab === "broadcast") {
