@@ -39,3 +39,4 @@ yarn-error.log*
 # Environment
 .env
 .env*.local
+.env.example

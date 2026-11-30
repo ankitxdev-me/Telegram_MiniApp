@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
+import dns from "node:dns";
 import { getSupabasePool } from "@/lib/supabaseSync";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+} catch {}
 
 export const dynamic = "force-dynamic";
 
@@ -31,8 +36,15 @@ export async function GET() {
       }
     );
   } catch (err: any) {
+    const isEnetUnreach = err?.message && err.message.includes("ENETUNREACH");
     return NextResponse.json(
-      { status: "error", error: err.message },
+      {
+        status: "error",
+        error: err.message,
+        hint: isEnetUnreach
+          ? "Render is IPv4-only. Your DATABASE_URL resolved to an IPv6 address. Please switch to the Supabase Connection Pooler URL (aws-0-*.pooler.supabase.com:6543) in your Render environment variables."
+          : undefined,
+      },
       { status: 500 }
     );
   }

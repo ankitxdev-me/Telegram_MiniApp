@@ -1,7 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
+import dns from "node:dns";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+} catch {}
 import { sendTelegramMessage } from "@/lib/telegram";
 import {
   pullFromSupabase,

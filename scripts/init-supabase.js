@@ -1,7 +1,12 @@
 const { Pool } = require('pg');
 const fs = require('fs');
 const path = require('path');
+const dns = require('node:dns');
 const { DatabaseSync } = require('node:sqlite');
+
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch (e) {}
 
 const SUPABASE_URL = process.env.DATABASE_URL;
 if (!SUPABASE_URL) {

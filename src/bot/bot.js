@@ -2,7 +2,13 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const dns = require('node:dns');
 const { Pool } = require('pg');
+
+// Enforce IPv4 DNS resolution for platforms without outbound IPv6 routing
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch (e) {}
 
 // Auto-load .env if DATABASE_URL is not in process.env
 if (!process.env.DATABASE_URL && fs.existsSync(path.resolve(__dirname, '../../.env'))) {
@@ -466,6 +472,10 @@ function escapeHtml(str) {
       me = await callTelegram('getMe');
       if (me && me.ok) {
         console.log(`Logged in as @${me.result.username} (${me.result.first_name})`);
+        // Clear any old webhook so long-polling can receive messages cleanly
+        try {
+          await callTelegram('deleteWebhook');
+        } catch (e) {}
         if (MINI_APP_URL) await initMenuButton();
         console.log('Listening for incoming messages & /start commands...');
         pollUpdates();

@@ -1,4 +1,10 @@
 import { Pool } from "pg";
+import dns from "node:dns";
+
+// Enforce IPv4 DNS resolution for platforms without outbound IPv6 routing (e.g. Render)
+try {
+  dns.setDefaultResultOrder("ipv4first");
+} catch {}
 
 let poolInstance: Pool | null = null;
 
@@ -14,6 +20,7 @@ export function getSupabasePool(): Pool {
       ssl: { rejectUnauthorized: false },
       max: 10,
       idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
     });
     poolInstance.on("error", (err) => {
       console.warn("[SUPABASE POOL WARNING]", err.message);
@@ -481,6 +488,19 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
     }
   } catch (err: any) {
     console.warn("[SUPABASE HYDRATION ERROR]", err.message);
+    if (err?.message && (err.message.includes("ENETUNREACH") || err.message.includes("ETIMEDOUT"))) {
+      console.error(
+        "\n====================================================================\n" +
+        "[SUPABASE IPV4 REQUIREMENT NOTICE]\n" +
+        "Render only supports outbound IPv4 connections. If DATABASE_URL connects\n" +
+        "to a direct Supabase host (db.*.supabase.co:5432) resolving to IPv6, Render\n" +
+        "throws 'connect ENETUNREACH'.\n" +
+        "RESOLUTION: In Render Dashboard, change DATABASE_URL to your Supabase\n" +
+        "Connection Pooler URL (aws-0-*.pooler.supabase.com:6543) which uses IPv4.\n" +
+        "Found in Supabase: Project Settings -> Database -> Connection Pooling -> URI.\n" +
+        "====================================================================\n"
+      );
+    }
     return false;
   }
 }

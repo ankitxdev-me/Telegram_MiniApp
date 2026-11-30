@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
+import dns from "node:dns";
 import { sqliteDB, isAdminTelegramId } from "@/lib/sqlite";
 import { syncUserToSupabase } from "@/lib/supabaseSync";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+} catch {}
 
 export const dynamic = "force-dynamic";
 
@@ -12,10 +17,13 @@ const TELEGRAM_CHANNEL_URL = process.env.TELEGRAM_CHANNEL_URL || "https://t.me/B
 function getBaseUrl(req: Request): string {
   const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "localhost:3000";
   const proto = req.headers.get("x-forwarded-proto") || "https";
-  return process.env.NEXT_PUBLIC_APP_URL || `${proto}://${host}`;
+  return (process.env.NEXT_PUBLIC_APP_URL || `${proto}://${host}`).replace(/\/+$/, "");
 }
 
 async function callTelegram(method: string, payload: any) {
+  if (!BOT_TOKEN) {
+    return { ok: false, error: "BOT_TOKEN environment variable is missing" };
+  }
   try {
     const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
       method: "POST",
@@ -40,18 +48,53 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const action = searchParams.get("action");
   const baseUrl = getBaseUrl(req);
+  const webhookUrl = `${baseUrl}/api/telegram`;
 
-  if (action === "setWebhook") {
-    const webhookUrl = `${baseUrl}/api/telegram`;
-    const res = await callTelegram("setWebhook", { url: webhookUrl });
-    return NextResponse.json({ ok: res.ok, webhookUrl, telegram: res });
+  if (!BOT_TOKEN) {
+    return NextResponse.json({
+      ok: false,
+      error: "BOT_TOKEN is not set in environment variables.",
+      baseUrl,
+    }, { status: 500 });
   }
 
   const webhookInfo = await callTelegram("getWebhookInfo", {});
+  const currentUrl = webhookInfo?.result?.url || "";
+
+  // If explicit request or webhook is completely missing/different, configure it
+  if (action === "setWebhook" || !currentUrl || currentUrl !== webhookUrl) {
+    const res = await callTelegram("setWebhook", {
+      url: webhookUrl,
+      allowed_updates: ["message", "callback_query"],
+    });
+
+    const menuRes = await callTelegram("setChatMenuButton", {
+      menu_button: {
+        type: "web_app",
+        text: "Open App",
+        web_app: { url: baseUrl },
+      },
+    });
+
+    return NextResponse.json({
+      status: res.ok ? "Telegram Webhook Configured Successfully" : "Failed to Configure Webhook",
+      ok: res.ok,
+      webhookUrl,
+      telegram: res,
+      menuButton: menuRes,
+      previousWebhook: currentUrl || "none",
+    });
+  }
+
   return NextResponse.json({
-    status: "Telegram Webhook Endpoint Ready",
-    currentWebhook: webhookInfo?.result || null,
+    status: "Telegram Webhook Active",
+    ok: true,
+    currentWebhook: currentUrl,
+    expectedWebhookUrl: webhookUrl,
     baseUrl,
+    pendingUpdateCount: webhookInfo?.result?.pending_update_count || 0,
+    lastErrorDate: webhookInfo?.result?.last_error_date || null,
+    lastErrorMessage: webhookInfo?.result?.last_error_message || null,
   });
 }
 
