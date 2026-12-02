@@ -10,6 +10,7 @@ import { TasksSection } from "@/components/sections/TasksSection";
 import { CountrySection } from "@/components/sections/CountrySection";
 import { ReferSection } from "@/components/sections/ReferSection";
 import { WithdrawSection } from "@/components/sections/WithdrawSection";
+import { NFTSection } from "@/components/sections/NFTSection";
 import { Toast } from "@/components/interactions/Toast";
 import { Confetti } from "@/components/interactions/Confetti";
 import { JoinCountryModal } from "@/components/interactions/JoinCountryModal";
@@ -44,6 +45,9 @@ export default function CountryWalletApp() {
     referralStats,
     globalLeaderboard,
     countryLeaderboard,
+    nfts,
+    userNfts,
+    nftOwners,
     isBalanceHidden,
     visitingTasks,
     toastMessage,
@@ -66,6 +70,7 @@ export default function CountryWalletApp() {
     setIsTransactionsModalOpen,
     setIsWithdrawalsModalOpen,
     setAlertModal,
+    showToast,
     toggleHideBalance,
     refreshAll,
     claimCheckin,
@@ -77,6 +82,9 @@ export default function CountryWalletApp() {
     handleNativeShare,
     handleRequestWithdraw,
     handleConfirmWithdraw,
+    saveWalletToBackend,
+    createNftOrder,
+    confirmNftOrder,
   } = useWalletState();
 
   useEffect(() => {
@@ -231,6 +239,27 @@ export default function CountryWalletApp() {
               withdrawals={withdrawals}
               onOpenWithdrawalsModal={() => setIsWithdrawalsModalOpen(true)}
               onRequestWithdraw={handleRequestWithdraw}
+              showToast={showToast}
+            />
+          </div>
+
+          {/* 6. NFT Program Page */}
+          <div
+            className={`page-container ${
+              currentTab === "nft" ? "block animate-pageIn" : "hidden"
+            }`}
+          >
+            <NFTSection
+              user={user}
+              settings={settings}
+              nfts={nfts}
+              userNfts={userNfts}
+              nftOwners={nftOwners}
+              onGoTab={setCurrentTab}
+              onSaveWallet={saveWalletToBackend}
+              onCreateOrder={createNftOrder}
+              onConfirmOrder={confirmNftOrder}
+              showToast={showToast}
             />
           </div>
         </div>

@@ -211,6 +211,40 @@ export function HomeSection({
         </div>
       </div>
 
+      {/* 3.5 Join NFT Program Banner */}
+      <div className="card-base p-4 mt-3.5 flex items-center gap-3 relative overflow-hidden animate-fadeUp border border-[#0098EA]/35">
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_85%_30%,rgba(0,152,234,0.16),transparent_65%)] pointer-events-none" />
+        <div className="w-[74px] h-[74px] rounded-[18px] bg-gradient-to-br from-[#062E46] to-[#1A0B0A] border border-[#0098EA]/45 flex items-center justify-center flex-shrink-0 relative z-10 shadow-[0_4px_14px_rgba(0,152,234,0.22)]">
+          <Image
+            src="/assets/gift_box_3d.webp"
+            alt="NFT Program"
+            width={56}
+            height={56}
+            className="w-[54px] h-[54px] object-contain animate-floaty"
+          />
+        </div>
+        <div className="flex-1 min-w-0 relative z-10">
+          <div className="flex items-center gap-2">
+            <h3 className="text-[17px] font-black text-white leading-tight">
+              Join <span className="text-[#5AC8FA]">NFT Program</span>
+            </h3>
+            <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-[#0098EA]/20 text-[#5AC8FA] border border-[#0098EA]/40 uppercase">
+              TON &amp; BSC
+            </span>
+          </div>
+          <p className="text-[11px] text-[var(--muted)] my-1.5 leading-[1.35] font-semibold">
+            Connect your wallet, collect limited-edition NFTs, and view all NFT holders.
+          </p>
+          <Button
+            variant="sm"
+            onClick={() => onGoTab("nft")}
+            className="py-1.5 px-3.5 text-[12.5px] w-auto inline-flex rounded-[10px] bg-[#0098EA] text-white hover:opacity-90"
+          >
+            Join NFT Program ›
+          </Button>
+        </div>
+      </div>
+
       {/* 4. Today's Tasks */}
       <div className="flex items-center justify-between mt-[22px] mx-0.5 mb-3">
         <div className="text-[17px] font-extrabold text-[var(--text)]">Today&apos;s Tasks</div>

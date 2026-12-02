@@ -8,6 +8,8 @@ export interface User {
   referral_link: string;
   country: Country | null;
   is_admin?: boolean;
+  ton_wallet?: string | null;
+  evm_wallet?: string | null;
 }
 
 export interface Country {
@@ -24,6 +26,10 @@ export interface Settings {
   referral_reward_usdt: number;
   welcome_bonus_usdt?: number;
   prize_pool_usdt?: number;
+  withdrawals_enabled?: boolean;
+  admin_ton_wallet?: string;
+  admin_evm_wallet?: string;
+  ton_price_usd?: number;
 }
 
 export interface TaskCategory {
@@ -87,7 +93,52 @@ export interface Withdrawal {
   status: 'pending' | 'processing' | 'completed' | 'rejected' | 'cancelled';
   created_at: string;
   tx_hash?: string;
+  fee_paid_usdt?: number;
+  fee_tx_hash?: string;
+  fee_network?: string;
   note?: string;
+}
+
+export interface NFTItem {
+  id: number;
+  title: string;
+  description: string;
+  image_url: string;
+  price_ton: number;
+  price_usdt: number;
+  rarity: string;
+  max_supply: number;
+  minted_count: number;
+  is_active: number;
+  created_at?: string;
+}
+
+export interface UserNFT {
+  id: number;
+  user_id: number;
+  nft_id: number;
+  order_id: string;
+  title: string;
+  description: string;
+  image_url: string;
+  rarity: string;
+  purchase_price: number;
+  currency: string;
+  network: string;
+  tx_hash: string;
+  wallet_address: string;
+  purchased_at: string;
+}
+
+export interface NFTOwnerEntry {
+  user_id: number;
+  name: string;
+  username?: string;
+  country_code?: string | null;
+  nft_count: number;
+  total_spent_usdt: number;
+  nfts: { id: number; title: string; image_url: string; rarity: string }[];
+  is_me: boolean;
 }
 
 export interface LeaderboardEntry {
@@ -106,5 +157,5 @@ export interface GuildMember {
   is_me: boolean;
 }
 
-export type TabId = 'home' | 'tasks' | 'country' | 'refer' | 'withdraw';
+export type TabId = 'home' | 'tasks' | 'country' | 'refer' | 'withdraw' | 'nft';
 

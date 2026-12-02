@@ -66,6 +66,7 @@ export function Header({ currentTab, onGoTab, onRefresh, isAdmin, onOpenAdmin }:
     country: { title: "Country Guild", sub: "United People • Stronger Together" },
     refer: { title: "Refer & Earn", sub: "Invite friends, grow your country and earn USDT" },
     withdraw: { title: "Withdraw", sub: "Withdraw your USDT balance to Trust Wallet" },
+    nft: { title: "NFT Program", sub: "Collect limited-edition NFTs with TON & BSC" },
   };
 
   const info = titles[currentTab as Exclude<TabId, "home">];

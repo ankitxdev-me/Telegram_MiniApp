@@ -12,7 +12,7 @@ interface AdminPanelProps {
 }
 
 export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: AdminPanelProps) {
-  const [activeTab, setActiveTab] = useState<"stats" | "tasks" | "streak" | "settings" | "withdrawals" | "users" | "admins" | "broadcast">("stats");
+  const [activeTab, setActiveTab] = useState<"stats" | "tasks" | "streak" | "settings" | "withdrawals" | "nfts" | "users" | "admins" | "broadcast">("stats");
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<any>(null);
   const [tasks, setTasks] = useState<any[]>([]);
@@ -40,15 +40,34 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
   });
   const [isSavingStreak, setIsSavingStreak] = useState(false);
 
-  // Global Dynamic System Settings (Welcome bonus, referral reward, min withdrawal, prize pool)
-  const [systemSettings, setSystemSettings] = useState({
+  // Global Dynamic System Settings (Welcome bonus, referral reward, min withdrawal, prize pool, withdrawal controls)
+  const [systemSettings, setSystemSettings] = useState<any>({
     welcome_bonus_usdt: 2.00,
     referral_reward_usdt: 0.50,
     min_withdraw: 15.00,
-    withdraw_fee: 0.00,
+    withdraw_fee: 0.50,
     prize_pool_usdt: 50000.00,
+    withdrawals_enabled: true,
+    admin_ton_wallet: "",
+    admin_evm_wallet: "",
+    ton_price_usd: 5.00,
   });
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+
+  // NFTs Management State
+  const [nftsList, setNftsList] = useState<any[]>([]);
+  const [nftOrders, setNftOrders] = useState<any[]>([]);
+  const [isAddingNft, setIsAddingNft] = useState(false);
+  const [editingNft, setEditingNft] = useState<any>(null);
+  const [nftForm, setNftForm] = useState({
+    title: "",
+    description: "",
+    image_url: "/assets/gift_box_3d.webp",
+    price_ton: "0.5",
+    price_usdt: "2.50",
+    rarity: "Rare",
+    max_supply: "100",
+  });
 
   // New Task Form State
   const [isAddingTask, setIsAddingTask] = useState(false);
@@ -220,6 +239,10 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
       }
       if (activeTab === "tasks") setTasks(data.tasks);
       if (activeTab === "withdrawals") setWithdrawals(data.withdrawals);
+      if (activeTab === "nfts") {
+        setNftsList(data.nfts || []);
+        setNftOrders(data.orders || []);
+      }
       if (activeTab === "users") setUsersList(data.users);
       if (activeTab === "admins") setAdminsList(data.admins || []);
       if (activeTab === "broadcast") {
@@ -542,6 +565,10 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           min_withdraw: Number(systemSettings.min_withdraw),
           withdraw_fee: Number(systemSettings.withdraw_fee),
           prize_pool_usdt: Number(systemSettings.prize_pool_usdt),
+          withdrawals_enabled: systemSettings.withdrawals_enabled !== false,
+          admin_ton_wallet: systemSettings.admin_ton_wallet || "",
+          admin_evm_wallet: systemSettings.admin_evm_wallet || "",
+          ton_price_usd: Number(systemSettings.ton_price_usd) || 5.0,
         }),
       });
       const data = await res.json();
@@ -555,6 +582,72 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
       showToast(err.message, "error");
     } finally {
       setIsSavingSettings(false);
+    }
+  };
+
+  const handleNftSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const action = editingNft ? "update_nft" : "create_nft";
+      const res = await fetch(`/api/admin?token=${sessionToken || ""}`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          action,
+          id: editingNft?.id,
+          title: nftForm.title,
+          description: nftForm.description,
+          image_url: nftForm.image_url,
+          price_ton: Number(nftForm.price_ton),
+          price_usdt: Number(nftForm.price_usdt),
+          rarity: nftForm.rarity,
+          max_supply: Number(nftForm.max_supply),
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to save NFT");
+      showToast(editingNft ? "NFT updated!" : "NFT created!", "success");
+      setIsAddingNft(false);
+      setEditingNft(null);
+      fetchData();
+    } catch (err: any) {
+      showToast(err.message, "error");
+    }
+  };
+
+  const handleDeleteNft = async (id: number) => {
+    if (!confirm("Delete this NFT from marketplace?")) return;
+    try {
+      const res = await fetch(`/api/admin?token=${sessionToken || ""}`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({ action: "delete_nft", id }),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to delete NFT");
+      showToast("NFT deleted", "success");
+      fetchData();
+    } catch (err: any) {
+      showToast(err.message, "error");
+    }
+  };
+
+  const handleToggleNftActive = async (nft: any) => {
+    try {
+      const res = await fetch(`/api/admin?token=${sessionToken || ""}`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          action: "update_nft",
+          id: nft.id,
+          is_active: nft.is_active === 1 ? 0 : 1,
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to toggle NFT");
+      fetchData();
+    } catch (err: any) {
+      showToast(err.message, "error");
     }
   };
 
@@ -1007,6 +1100,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           { id: "streak", label: "Daily Streak", icon: "🔥" },
           { id: "settings", label: "Settings", icon: "⚙️" },
           { id: "withdrawals", label: "Withdrawals", icon: "💳" },
+          { id: "nfts", label: "NFTs", icon: "🖼️" },
           { id: "users", label: "Users", icon: "👥" },
           { id: "admins", label: "Admins", icon: "🛡️" },
           { id: "broadcast", label: "Broadcast", icon: "📢" },
@@ -1482,7 +1576,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       <span className="text-[11px] font-bold text-[#FF5A5F]">{Number(systemSettings.withdraw_fee || 0).toFixed(2)} USDT</span>
                     </div>
                     <p className="text-[10px] text-[#A6B8AE] mb-2">
-                      Network / processing fee deducted from total payout on withdrawal.
+                      Upfront verification fee paid by user via wallet before submitting payout.
                     </p>
                     <div className="relative">
                       <input
@@ -1496,6 +1590,98 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       />
                       <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">USDT</span>
                     </div>
+                  </div>
+
+                  {/* Withdrawals ON / OFF Control */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17]">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>🚦</span> Withdrawals Status
+                      </label>
+                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                        systemSettings.withdrawals_enabled !== false
+                          ? "bg-[#063B2A] text-[#00D884]"
+                          : "bg-red-500/20 text-red-400"
+                      }`}>
+                        {systemSettings.withdrawals_enabled !== false ? "STARTED (ON)" : "PAUSED (OFF)"}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#A6B8AE] mb-2">
+                      Turn withdrawals ON or OFF globally for all users.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSystemSettings({ ...systemSettings, withdrawals_enabled: true })}
+                        className={`py-2 rounded-lg text-xs font-extrabold border ${
+                          systemSettings.withdrawals_enabled !== false
+                            ? "bg-[#00D884] text-[#041A11] border-[#00D884]"
+                            : "bg-[#140807] text-[#A6B8AE] border-[#51201B]"
+                        }`}
+                      >
+                        ▶ Start (ON)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSystemSettings({ ...systemSettings, withdrawals_enabled: false })}
+                        className={`py-2 rounded-lg text-xs font-extrabold border ${
+                          systemSettings.withdrawals_enabled === false
+                            ? "bg-[#FF4D55] text-white border-[#FF4D55]"
+                            : "bg-[#140807] text-[#A6B8AE] border-[#51201B]"
+                        }`}
+                      >
+                        ⏸ Pause (OFF)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* TON / USD Price Rate */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17]">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>💎</span> TON Price (USD)
+                      </label>
+                      <span className="text-[11px] font-bold text-[#5AC8FA]">${Number(systemSettings.ton_price_usd || 5).toFixed(2)}</span>
+                    </div>
+                    <p className="text-[10px] text-[#A6B8AE] mb-2">
+                      Used to convert USD withdrawal fee into TON for TON Connect payments.
+                    </p>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.1"
+                      value={systemSettings.ton_price_usd ?? 5.0}
+                      onChange={(e) => setSystemSettings({ ...systemSettings, ton_price_usd: parseFloat(e.target.value) || 5.0 })}
+                      className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
+                    />
+                  </div>
+
+                  {/* Admin TON Receiving Wallet */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17] sm:col-span-2">
+                    <label className="text-xs font-bold text-white flex items-center gap-1.5 mb-1">
+                      <span>💎</span> Admin TON Receiving Wallet (Primary for NFTs &amp; Fees)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="UQ... or EQ... TON address"
+                      value={systemSettings.admin_ton_wallet || ""}
+                      onChange={(e) => setSystemSettings({ ...systemSettings, admin_ton_wallet: e.target.value })}
+                      className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-[#00D884] outline-none"
+                    />
+                  </div>
+
+                  {/* Admin BSC / EVM Receiving Wallet */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17] sm:col-span-2">
+                    <label className="text-xs font-bold text-white flex items-center gap-1.5 mb-1">
+                      <span>🦊</span> Admin BSC/BEP20 Receiving Wallet (Trust Wallet / MetaMask)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="0x... BEP20 address"
+                      value={systemSettings.admin_evm_wallet || ""}
+                      onChange={(e) => setSystemSettings({ ...systemSettings, admin_evm_wallet: e.target.value })}
+                      className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-[#00D884] outline-none"
+                    />
                   </div>
 
                   {/* Grand Prize Pool */}
@@ -1620,11 +1806,23 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       </div>
                     </div>
 
-                    <div className="p-2 rounded-xl bg-[#140807] border border-[#301714]">
+                    <div className="p-2 rounded-xl bg-[#140807] border border-[#301714] space-y-1">
                       <div className="text-[10px] text-[#A6B8AE] font-semibold">BEP20 Wallet:</div>
                       <div className="text-xs font-mono text-[#FFC247] break-all select-all">
                         {w.wallet_address}
                       </div>
+                      {w.fee_paid_usdt > 0 && (
+                        <div className="pt-1 border-t border-[#301714] flex items-center justify-between text-[10px]">
+                          <span className="text-[#00D884] font-bold">
+                            ✓ Fee Paid: ${Number(w.fee_paid_usdt).toFixed(2)} ({(w.fee_network || "ton").toUpperCase()})
+                          </span>
+                          {w.fee_tx_hash && (
+                            <span className="font-mono text-[#A6B8AE] truncate max-w-[140px]" title={w.fee_tx_hash}>
+                              TX: {String(w.fee_tx_hash).slice(0, 10)}...
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] pt-1 border-t border-[#301714]">
@@ -1766,6 +1964,190 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* ================= TAB: NFTs MANAGEMENT ================= */}
+        {activeTab === "nfts" && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-white">NFT Program Marketplace</h3>
+                <p className="text-[11px] text-[#A6B8AE]">Add, edit, or pause NFTs sold for TON &amp; USDT</p>
+              </div>
+              <button
+                onClick={() => {
+                  setEditingNft(null);
+                  setNftForm({
+                    title: "",
+                    description: "",
+                    image_url: "/assets/gift_box_3d.webp",
+                    price_ton: "0.5",
+                    price_usdt: "2.50",
+                    rarity: "Rare",
+                    max_supply: "100",
+                  });
+                  setIsAddingNft(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-[#00D884] text-[#041A11] text-xs font-extrabold shadow active:scale-95"
+              >
+                + Add NFT
+              </button>
+            </div>
+
+            {isAddingNft && (
+              <form onSubmit={handleNftSubmit} className="p-4 rounded-2xl bg-[#21100F] border border-[#71302A] space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-white">
+                    {editingNft ? `Edit NFT #${editingNft.id}` : "Create New NFT"}
+                  </span>
+                  <button type="button" onClick={() => setIsAddingNft(false)} className="text-xs text-[#A6B8AE]">
+                    ✕ Close
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    placeholder="NFT Title"
+                    value={nftForm.title}
+                    onChange={(e) => setNftForm({ ...nftForm, title: e.target.value })}
+                    className="bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white"
+                  />
+                  <select
+                    value={nftForm.rarity}
+                    onChange={(e) => setNftForm({ ...nftForm, rarity: e.target.value })}
+                    className="bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    <option value="Rare">Rare</option>
+                    <option value="Epic">Epic</option>
+                    <option value="Legendary">Legendary</option>
+                    <option value="Mythic">Mythic</option>
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Image URL (e.g. /assets/gift_box_3d.webp)"
+                    value={nftForm.image_url}
+                    onChange={(e) => setNftForm({ ...nftForm, image_url: e.target.value })}
+                    className="bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white sm:col-span-2"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    placeholder="Price TON"
+                    value={nftForm.price_ton}
+                    onChange={(e) => setNftForm({ ...nftForm, price_ton: e.target.value })}
+                    className="bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.1"
+                    required
+                    placeholder="Price USDT"
+                    value={nftForm.price_usdt}
+                    onChange={(e) => setNftForm({ ...nftForm, price_usdt: e.target.value })}
+                    className="bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    placeholder="Max Supply (0 = unlimited)"
+                    value={nftForm.max_supply}
+                    onChange={(e) => setNftForm({ ...nftForm, max_supply: e.target.value })}
+                    className="bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white sm:col-span-2"
+                  />
+                  <textarea
+                    placeholder="Description"
+                    value={nftForm.description}
+                    onChange={(e) => setNftForm({ ...nftForm, description: e.target.value })}
+                    className="bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white sm:col-span-2"
+                    rows={2}
+                  />
+                </div>
+                <button type="submit" className="w-full py-2 rounded-xl bg-[#00D884] text-[#041A11] text-xs font-extrabold">
+                  {editingNft ? "Save NFT Changes" : "Create NFT"}
+                </button>
+              </form>
+            )}
+
+            <div className="space-y-2.5">
+              {nftsList.map((n) => (
+                <div key={n.id} className="p-3 rounded-2xl bg-[#21100F] border border-[#51201B] flex items-center gap-3">
+                  <img src={n.image_url} alt={n.title} className="w-12 h-12 rounded-xl object-contain bg-[#140807] p-1" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-extrabold text-white truncate">
+                      {n.title} <span className="text-[10px] text-[#FFC247]">({n.rarity})</span>
+                    </div>
+                    <div className="text-[11px] text-[#00D884] font-bold">
+                      {n.price_ton} TON / ${Number(n.price_usdt).toFixed(2)} USDT · Minted: {n.minted_count}/{n.max_supply || "∞"}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleToggleNftActive(n)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
+                        n.is_active === 1 ? "bg-[#063B2A] text-[#00D884]" : "bg-[#421411] text-[#FF4D55]"
+                      }`}
+                    >
+                      {n.is_active === 1 ? "Active" : "Paused"}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setEditingNft(n);
+                        setNftForm({
+                          title: n.title,
+                          description: n.description || "",
+                          image_url: n.image_url,
+                          price_ton: String(n.price_ton),
+                          price_usdt: String(n.price_usdt),
+                          rarity: n.rarity || "Rare",
+                          max_supply: String(n.max_supply || 100),
+                        });
+                        setIsAddingNft(true);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-[#301714] text-[10px] text-white font-bold"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => handleDeleteNft(n.id)}
+                      className="px-2 py-1 rounded-lg bg-[#421411] text-[10px] text-[#FF4D55] font-bold"
+                    >
+                      Del
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Recent NFT Orders */}
+            <div className="pt-2">
+              <h4 className="text-xs font-extrabold text-white mb-2">Recent NFT Orders ({nftOrders.length})</h4>
+              <div className="space-y-2">
+                {nftOrders.slice(0, 15).map((o) => (
+                  <div key={o.id} className="p-2.5 rounded-xl bg-[#140807] border border-[#301714] flex items-center justify-between text-[11px]">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        {o.nft_title} — {o.first_name || o.username || `TG ${o.telegram_id}`}
+                      </div>
+                      <div className="text-[10px] text-[#A6B8AE] font-mono truncate">
+                        {o.amount} {o.currency} ({o.network}) · {o.wallet_address ? `${o.wallet_address.slice(0, 8)}...` : "Pending"}
+                      </div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                      o.status === "completed" ? "bg-[#063B2A] text-[#00D884]" : "bg-[#B87916]/30 text-[#FFC247]"
+                    }`}>
+                      {o.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 

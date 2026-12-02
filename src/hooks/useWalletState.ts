@@ -14,6 +14,9 @@ import {
   Withdrawal,
   LeaderboardEntry,
   GuildMember,
+  NFTItem,
+  UserNFT,
+  NFTOwnerEntry,
   TabId,
 } from "@/types";
 import {
@@ -180,6 +183,9 @@ export function useWalletState() {
   const [referralStats, setReferralStats] = useState(initialReferralStats);
   const [globalLeaderboard, setGlobalLeaderboard] = useState<LeaderboardEntry[]>(initialGlobalLeaderboard);
   const [countryLeaderboard, setCountryLeaderboard] = useState<LeaderboardEntry[]>(initialCountryLeaderboard);
+  const [nfts, setNfts] = useState<NFTItem[]>([]);
+  const [userNfts, setUserNfts] = useState<UserNFT[]>([]);
+  const [nftOwners, setNftOwners] = useState<NFTOwnerEntry[]>([]);
 
   // UI state
   const [sessionToken, setSessionToken] = useState<string | null>(null);
@@ -202,6 +208,8 @@ export function useWalletState() {
     amount: number;
     fee: number;
     receiveAmount: number;
+    feeTxHash?: string | null;
+    feeNetwork?: string | null;
     loading: boolean;
   }>({
     isOpen: false,
@@ -209,6 +217,8 @@ export function useWalletState() {
     amount: 0,
     fee: 0,
     receiveAmount: 0,
+    feeTxHash: null,
+    feeNetwork: null,
     loading: false,
   });
 
@@ -436,6 +446,16 @@ export function useWalletState() {
 
             if (data.withdrawals && Array.isArray(data.withdrawals)) {
               setWithdrawals(data.withdrawals);
+            }
+
+            if (data.nfts && Array.isArray(data.nfts)) {
+              setNfts(data.nfts);
+            }
+            if (data.userNfts && Array.isArray(data.userNfts)) {
+              setUserNfts(data.userNfts);
+            }
+            if (data.nftOwners && Array.isArray(data.nftOwners)) {
+              setNftOwners(data.nftOwners);
             }
 
             if (data.checkin) {
@@ -1188,13 +1208,16 @@ export function useWalletState() {
 
   // 7. Withdrawal Review & Submit (Recorded in database)
   const handleRequestWithdraw = useCallback(
-    (address: string, amount: number, fee: number) => {
+    (address: string, amount: number, fee: number, feeTxHash?: string | null, feeNetwork?: string | null) => {
+      const receiveAmt = fee > 0 ? amount : Math.max(0, Number((amount - fee).toFixed(2)));
       setWithdrawReview({
         isOpen: true,
         address,
         amount,
         fee,
-        receiveAmount: Math.max(0, Number((amount - fee).toFixed(2))),
+        receiveAmount: receiveAmt,
+        feeTxHash: feeTxHash || null,
+        feeNetwork: feeNetwork || null,
         loading: false,
       });
     },
@@ -1205,7 +1228,7 @@ export function useWalletState() {
     setWithdrawReview((prev) => ({ ...prev, loading: true }));
 
     setTimeout(() => {
-      const { amount, receiveAmount, address } = withdrawReview;
+      const { amount, receiveAmount, address, feeTxHash, feeNetwork } = withdrawReview;
 
       const minWd = settings.min_withdraw || 15.0;
       if (amount < minWd) {
@@ -1223,7 +1246,7 @@ export function useWalletState() {
           userId: user.id,
           telegramId: user.telegram_id,
           sessionToken,
-          data: { wallet: address },
+          data: { wallet: address, feeTxHash, feeNetwork },
         }),
       })
         .then((r) => r.json())
@@ -1262,7 +1285,75 @@ export function useWalletState() {
           showToast(err.message || "Network error", "err");
         });
     }, 500);
-  }, [withdrawReview, user, withdrawals, transactions, sessionToken, savePersistentData, triggerConfetti, showToast]);
+  }, [withdrawReview, settings.min_withdraw, user, withdrawals, transactions, sessionToken, savePersistentData, triggerConfetti, showToast]);
+
+  // 8. Wallet Connect & NFT Program Operations
+  const saveWalletToBackend = useCallback(
+    async (network: "ton" | "evm", address: string | null) => {
+      if (!sessionToken && !user.telegram_id) return;
+      try {
+        const res = await fetch("/api/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "connect_wallet",
+            userId: user.id,
+            telegramId: user.telegram_id,
+            sessionToken,
+            data: { network, address },
+          }),
+        }).then((r) => r.json());
+        if (res.ok && res.user) {
+          setUser(res.user);
+        }
+      } catch {}
+    },
+    [user.id, user.telegram_id, sessionToken]
+  );
+
+  const createNftOrder = useCallback(
+    async (nftId: number, currency: "TON" | "USDT", network: "ton" | "bsc", walletAddress: string) => {
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create_nft_order",
+          userId: user.id,
+          telegramId: user.telegram_id,
+          sessionToken,
+          data: { nftId, currency, network, walletAddress },
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error || "Could not create NFT order");
+      return res;
+    },
+    [user.id, user.telegram_id, sessionToken]
+  );
+
+  const confirmNftOrder = useCallback(
+    async (orderId: string, txHash: string, walletAddress: string, network: "ton" | "bsc") => {
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "confirm_nft_order",
+          userId: user.id,
+          telegramId: user.telegram_id,
+          sessionToken,
+          data: { orderId, txHash, walletAddress, network },
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error || "Could not confirm NFT purchase");
+      if (res.user) setUser(res.user);
+      if (res.nfts) setNfts(res.nfts);
+      if (res.userNfts) setUserNfts(res.userNfts);
+      if (res.nftOwners) setNftOwners(res.nftOwners);
+      triggerConfetti();
+      showToast("NFT purchased successfully!", "ok");
+      return res;
+    },
+    [user.id, user.telegram_id, sessionToken, triggerConfetti, showToast]
+  );
 
   return {
     currentTab,
@@ -1280,6 +1371,9 @@ export function useWalletState() {
     referralStats,
     globalLeaderboard,
     countryLeaderboard,
+    nfts,
+    userNfts,
+    nftOwners,
     isBalanceHidden,
     isAdPlaying,
     visitingTasks,
@@ -1316,5 +1410,8 @@ export function useWalletState() {
     handleNativeShare,
     handleRequestWithdraw,
     handleConfirmWithdraw,
+    saveWalletToBackend,
+    createNftOrder,
+    confirmNftOrder,
   };
 }

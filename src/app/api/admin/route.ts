@@ -120,6 +120,12 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: true, admins, masterAdmins: sqliteDB.getMasterAdminIds() });
     }
 
+    if (tab === "nfts") {
+      const nfts = sqliteDB.getNfts(true);
+      const orders = sqliteDB.getAllNftOrders();
+      return NextResponse.json({ ok: true, nfts, orders });
+    }
+
     if (tab === "broadcast") {
       const userIds = sqliteDB.getAllTelegramIds();
       return NextResponse.json({
@@ -231,7 +237,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, config: updated, message: "Streak settings updated successfully" });
     }
 
-    // 2.5 System Settings Operation (Welcome bonus, referral reward, min withdrawal, prize pool)
+    // 2.5 System Settings Operation (Welcome bonus, referral reward, min withdrawal, prize pool, withdrawal toggle, wallets)
     if (action === "update_settings" || action === "update_system_settings") {
       const updated = sqliteDB.updateSystemSettings({
         welcome_bonus_usdt: body.welcome_bonus_usdt !== undefined ? Number(body.welcome_bonus_usdt) : undefined,
@@ -239,9 +245,58 @@ export async function POST(req: Request) {
         min_withdraw: body.min_withdraw !== undefined ? Number(body.min_withdraw) : (body.min_withdraw_usdt !== undefined ? Number(body.min_withdraw_usdt) : undefined),
         withdraw_fee: body.withdraw_fee !== undefined ? Number(body.withdraw_fee) : (body.withdraw_fee_usdt !== undefined ? Number(body.withdraw_fee_usdt) : undefined),
         prize_pool_usdt: body.prize_pool_usdt !== undefined ? Number(body.prize_pool_usdt) : undefined,
+        withdrawals_enabled: body.withdrawals_enabled !== undefined ? body.withdrawals_enabled : undefined,
+        admin_ton_wallet: body.admin_ton_wallet !== undefined ? String(body.admin_ton_wallet) : undefined,
+        admin_evm_wallet: body.admin_evm_wallet !== undefined ? String(body.admin_evm_wallet) : undefined,
+        ton_price_usd: body.ton_price_usd !== undefined ? Number(body.ton_price_usd) : undefined,
       });
       syncSystemSettingsToSupabase(updated).catch(() => {});
       return NextResponse.json({ ok: true, settings: updated, message: "System settings updated successfully" });
+    }
+
+    // 2.6 NFT Management Operations (Admin Only)
+    if (action === "create_nft") {
+      const { title, description, image_url, price_ton, price_usdt, rarity, max_supply } = body;
+      if (!title || !image_url) {
+        return NextResponse.json({ ok: false, error: "NFT title and image URL are required" }, { status: 400 });
+      }
+      const nft = sqliteDB.createNft({
+        title,
+        description,
+        image_url,
+        price_ton: Number(price_ton) || 1.0,
+        price_usdt: Number(price_usdt) || 5.0,
+        rarity: rarity || "Rare",
+        max_supply: max_supply !== undefined ? Number(max_supply) : 100,
+      });
+      return NextResponse.json({ ok: true, nft, message: "NFT created successfully" });
+    }
+
+    if (action === "update_nft") {
+      const { id, title, description, image_url, price_ton, price_usdt, rarity, max_supply, is_active } = body;
+      if (!id) {
+        return NextResponse.json({ ok: false, error: "NFT ID is required" }, { status: 400 });
+      }
+      const nft = sqliteDB.updateNft(Number(id), {
+        title,
+        description,
+        image_url,
+        price_ton: price_ton !== undefined ? Number(price_ton) : undefined,
+        price_usdt: price_usdt !== undefined ? Number(price_usdt) : undefined,
+        rarity,
+        max_supply: max_supply !== undefined ? Number(max_supply) : undefined,
+        is_active: is_active !== undefined ? Number(is_active) : undefined,
+      });
+      return NextResponse.json({ ok: true, nft, message: "NFT updated successfully" });
+    }
+
+    if (action === "delete_nft") {
+      const { id } = body;
+      if (!id) {
+        return NextResponse.json({ ok: false, error: "NFT ID is required" }, { status: 400 });
+      }
+      sqliteDB.deleteNft(Number(id));
+      return NextResponse.json({ ok: true, message: "NFT deleted successfully" });
     }
 
     // 3. Withdrawal Operations

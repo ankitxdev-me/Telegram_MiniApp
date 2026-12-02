@@ -120,8 +120,12 @@ async function init() {
         welcome_bonus_usdt NUMERIC(10, 2) DEFAULT 2.00,
         referral_reward_usdt NUMERIC(10, 2) DEFAULT 0.50,
         min_withdraw_usdt NUMERIC(10, 2) DEFAULT 15.00,
-        withdraw_fee_usdt NUMERIC(10, 2) DEFAULT 0.00,
+        withdraw_fee_usdt NUMERIC(10, 2) DEFAULT 0.50,
         prize_pool_usdt NUMERIC(12, 2) DEFAULT 50000.00,
+        withdrawals_enabled INT DEFAULT 1,
+        admin_ton_wallet TEXT DEFAULT NULL,
+        admin_evm_wallet TEXT DEFAULT NULL,
+        ton_price_usd NUMERIC(10, 4) DEFAULT 5.00,
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
 
@@ -139,6 +143,57 @@ async function init() {
         can_manage_streak INT DEFAULT 1,
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS nfts (
+        id SERIAL PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT,
+        image_url TEXT NOT NULL,
+        price_ton NUMERIC(12, 4) NOT NULL DEFAULT 1.0,
+        price_usdt NUMERIC(12, 2) NOT NULL DEFAULT 5.00,
+        rarity TEXT DEFAULT 'Rare',
+        max_supply INT DEFAULT 100,
+        minted_count INT DEFAULT 0,
+        is_active INT DEFAULT 1,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS nft_orders (
+        id TEXT PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        nft_id INT NOT NULL REFERENCES nfts(id) ON DELETE CASCADE,
+        amount NUMERIC(12, 4) NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'TON',
+        network TEXT NOT NULL DEFAULT 'ton',
+        wallet_address TEXT,
+        tx_hash TEXT UNIQUE,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        completed_at TIMESTAMPTZ DEFAULT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_nfts (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        nft_id INT NOT NULL REFERENCES nfts(id) ON DELETE CASCADE,
+        order_id TEXT UNIQUE NOT NULL,
+        purchase_price NUMERIC(12, 4) NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'TON',
+        network TEXT NOT NULL DEFAULT 'ton',
+        tx_hash TEXT NOT NULL,
+        wallet_address TEXT NOT NULL,
+        purchased_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS evm_wallet TEXT DEFAULT NULL;
+      ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_paid_usdt NUMERIC(12, 2) DEFAULT 0;
+      ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_tx_hash TEXT DEFAULT NULL;
+      ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_network TEXT DEFAULT NULL;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS withdrawals_enabled INT DEFAULT 1;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_ton_wallet TEXT DEFAULT NULL;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_evm_wallet TEXT DEFAULT NULL;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_price_usd NUMERIC(10, 4) DEFAULT 5.00;
     `);
     console.log('Tables created successfully.');
 

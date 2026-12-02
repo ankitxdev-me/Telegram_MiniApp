@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
+import { WalletProvider } from "@/components/wallet/WalletProvider";
 
 export const metadata: Metadata = {
   title: "CHRISTMAS WALLET",
@@ -49,7 +50,9 @@ export default function RootLayout({
           async
         />
       </head>
-      <body className="antialiased select-none">{children}</body>
+      <body className="antialiased select-none">
+        <WalletProvider>{children}</WalletProvider>
+      </body>
     </html>
   );
 }

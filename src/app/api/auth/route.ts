@@ -117,10 +117,15 @@ export async function POST(req: Request) {
       referral_count: referralStats.referral_count,
       referral_earned: referralStats.referral_earned,
       is_admin: isAdminTelegramId(dbUser.telegram_id),
+      ton_wallet: dbUser.ton_wallet || null,
+      evm_wallet: dbUser.evm_wallet || null,
     };
 
     const streakConfig = sqliteDB.getStreakConfig();
     const settings = sqliteDB.getSystemSettings();
+    const nfts = sqliteDB.getNfts(false);
+    const userNfts = sqliteDB.getUserNfts(dbUser.id);
+    const nftOwners = sqliteDB.getAllNftOwners(dbUser.id);
 
     return NextResponse.json({
       ok: true,
@@ -144,6 +149,9 @@ export async function POST(req: Request) {
       guildMembers,
       globalLeaderboard,
       countryLeaderboard,
+      nfts,
+      userNfts,
+      nftOwners,
     });
   } catch (err: any) {
     console.error("Auth API error:", err);

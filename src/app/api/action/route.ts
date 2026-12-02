@@ -33,6 +33,8 @@ function formatUserForClient(dbUser: any, countries?: any[]) {
     referral_count: refStats.referral_count,
     referral_earned: refStats.referral_earned,
     is_admin: isAdminTelegramId(dbUser.telegram_id),
+    ton_wallet: dbUser.ton_wallet || null,
+    evm_wallet: dbUser.evm_wallet || null,
   };
 }
 
@@ -49,6 +51,9 @@ function getStandardPayload(targetUserId: number, updatedUser?: any) {
   const referralStats = sqliteDB.getReferralStats(targetUserId);
   const globalLeaderboard = sqliteDB.getGlobalLeaderboard(targetUserId);
   const countryLeaderboard = sqliteDB.getCountryLeaderboard(user?.country_code || "in", targetUserId);
+  const nfts = sqliteDB.getNfts(false);
+  const userNfts = sqliteDB.getUserNfts(targetUserId);
+  const nftOwners = sqliteDB.getAllNftOwners(targetUserId);
 
   return {
     user: formatUserForClient(user, countries),
@@ -60,6 +65,9 @@ function getStandardPayload(targetUserId: number, updatedUser?: any) {
     referralStats,
     globalLeaderboard,
     countryLeaderboard,
+    nfts,
+    userNfts,
+    nftOwners,
     settings: sqliteDB.getSystemSettings(),
   };
 }
@@ -423,9 +431,76 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, members, countryCode });
     }
 
+    if (action === "connect_wallet") {
+      const { network, address } = data || {};
+      if (network !== "ton" && network !== "evm") {
+        return NextResponse.json({ ok: false, error: "Invalid wallet network" }, { status: 400 });
+      }
+      sqliteDB.updateUserWallet(targetUserId, network, address || null);
+      return NextResponse.json({
+        ok: true,
+        ...getStandardPayload(targetUserId),
+      });
+    }
+
+    if (action === "create_nft_order") {
+      const { nftId, currency, network, walletAddress } = data || {};
+      if (!nftId) {
+        return NextResponse.json({ ok: false, error: "NFT ID is required" }, { status: 400 });
+      }
+      const sysSettings = sqliteDB.getSystemSettings();
+      const chosenNetwork = network === "bsc" ? "bsc" : "ton";
+      const chosenCurrency = currency === "USDT" ? "USDT" : "TON";
+      const receiverWallet = chosenNetwork === "ton" ? sysSettings.admin_ton_wallet : sysSettings.admin_evm_wallet;
+      if (!receiverWallet) {
+        return NextResponse.json({
+          ok: false,
+          error: `Admin ${chosenNetwork.toUpperCase()} receiving wallet is not configured yet. Please contact admin.`,
+        }, { status: 400 });
+      }
+      const { order, nft } = sqliteDB.createNftOrder(
+        targetUserId,
+        Number(nftId),
+        chosenCurrency,
+        chosenNetwork,
+        walletAddress || ""
+      );
+      return NextResponse.json({
+        ok: true,
+        order,
+        nft,
+        receiverWallet,
+      });
+    }
+
+    if (action === "confirm_nft_order") {
+      const { orderId, txHash, walletAddress, network } = data || {};
+      if (!orderId || !txHash) {
+        return NextResponse.json({ ok: false, error: "Order ID and transaction proof are required" }, { status: 400 });
+      }
+      const res = sqliteDB.completeNftOrder(
+        targetUserId,
+        String(orderId),
+        String(txHash),
+        String(walletAddress || ""),
+        network === "bsc" ? "bsc" : "ton"
+      );
+      return NextResponse.json({
+        ok: true,
+        ...res,
+        ...getStandardPayload(targetUserId),
+      });
+    }
+
     if (action === "withdraw") {
-      const { wallet } = data || {};
-      const result = sqliteDB.requestWithdrawal(targetUserId, wallet || "0x0000000000000000000000000000000000000000");
+      const { wallet, feeTxHash, feeNetwork } = data || {};
+      const result = sqliteDB.requestWithdrawal(
+        targetUserId,
+        wallet || "0x0000000000000000000000000000000000000000",
+        undefined,
+        feeTxHash || null,
+        feeNetwork || null
+      );
       return NextResponse.json({
         ok: true,
         result,

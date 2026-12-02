@@ -37,8 +37,8 @@ export async function syncUserToSupabase(user: any) {
   try {
     const pool = getSupabasePool();
     await pool.query(
-      `INSERT INTO users (id, telegram_id, username, first_name, last_name, auth_token, balance_usdt, country_code, country_name, country_rank, country_points, streak, completed_days, last_checkin_date, referral_code, referred_by_id, referral_reward_paid)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+      `INSERT INTO users (id, telegram_id, username, first_name, last_name, auth_token, balance_usdt, country_code, country_name, country_rank, country_points, streak, completed_days, last_checkin_date, referral_code, referred_by_id, referral_reward_paid, ton_wallet, evm_wallet)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
        ON CONFLICT (telegram_id) DO UPDATE SET
          balance_usdt = EXCLUDED.balance_usdt,
          country_code = EXCLUDED.country_code,
@@ -51,6 +51,8 @@ export async function syncUserToSupabase(user: any) {
          referral_code = EXCLUDED.referral_code,
          referred_by_id = EXCLUDED.referred_by_id,
          referral_reward_paid = EXCLUDED.referral_reward_paid,
+         ton_wallet = COALESCE(EXCLUDED.ton_wallet, users.ton_wallet),
+         evm_wallet = COALESCE(EXCLUDED.evm_wallet, users.evm_wallet),
          last_active_at = NOW()`,
       [
         user.id,
@@ -70,6 +72,8 @@ export async function syncUserToSupabase(user: any) {
         user.referral_code || ("ref_" + user.telegram_id),
         user.referred_by_id ? Number(user.referred_by_id) : null,
         user.referral_reward_paid || 0,
+        user.ton_wallet ?? null,
+        user.evm_wallet ?? null,
       ]
     );
   } catch (err: any) {
@@ -130,12 +134,26 @@ export async function syncWithdrawalToSupabase(w: any) {
   try {
     const pool = getSupabasePool();
     await pool.query(
-      `INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, tx_hash)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, tx_hash, fee_paid_usdt, fee_tx_hash, fee_network)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        ON CONFLICT (id) DO UPDATE SET
          status = EXCLUDED.status,
-         tx_hash = EXCLUDED.tx_hash`,
-      [w.id, w.user_id, w.amount_usdt, w.send_usdt, w.wallet_address || w.wallet || "", w.status, w.tx_hash || null]
+         tx_hash = EXCLUDED.tx_hash,
+         fee_paid_usdt = COALESCE(EXCLUDED.fee_paid_usdt, withdrawals.fee_paid_usdt),
+         fee_tx_hash = COALESCE(EXCLUDED.fee_tx_hash, withdrawals.fee_tx_hash),
+         fee_network = COALESCE(EXCLUDED.fee_network, withdrawals.fee_network)`,
+      [
+        w.id,
+        w.user_id,
+        w.amount_usdt,
+        w.send_usdt,
+        w.wallet_address || w.wallet || "",
+        w.status,
+        w.tx_hash || null,
+        Number(w.fee_paid_usdt) || 0,
+        w.fee_tx_hash || null,
+        w.fee_network || null,
+      ]
     );
   } catch (err: any) {
     console.warn("[SUPABASE SYNC WITHDRAWAL ERROR]", err.message);
@@ -248,25 +266,131 @@ export async function syncSystemSettingsToSupabase(settings: any) {
   try {
     const pool = getSupabasePool();
     await pool.query(
-      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, updated_at)
-       VALUES (1, $1, $2, $3, $4, $5, NOW())
+      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
        ON CONFLICT (id) DO UPDATE SET
          welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
          referral_reward_usdt = EXCLUDED.referral_reward_usdt,
          min_withdraw_usdt = EXCLUDED.min_withdraw_usdt,
          withdraw_fee_usdt = EXCLUDED.withdraw_fee_usdt,
          prize_pool_usdt = EXCLUDED.prize_pool_usdt,
+         withdrawals_enabled = EXCLUDED.withdrawals_enabled,
+         admin_ton_wallet = EXCLUDED.admin_ton_wallet,
+         admin_evm_wallet = EXCLUDED.admin_evm_wallet,
+         ton_price_usd = EXCLUDED.ton_price_usd,
          updated_at = NOW()`,
       [
         Number(settings.welcome_bonus_usdt) || 2.00,
         Number(settings.referral_reward_usdt) || 0.50,
         Number(settings.min_withdraw) || 15.00,
-        Number(settings.withdraw_fee) || 0.00,
+        Number(settings.withdraw_fee) ?? 0.00,
         Number(settings.prize_pool_usdt) || 50000.00,
+        settings.withdrawals_enabled === false || settings.withdrawals_enabled === 0 ? 0 : 1,
+        settings.admin_ton_wallet || null,
+        settings.admin_evm_wallet || null,
+        Number(settings.ton_price_usd) || 5.00,
       ]
     );
   } catch (err: any) {
     console.warn("[SUPABASE SETTINGS SYNC ERROR]", err.message);
+  }
+}
+
+export async function syncNftToSupabase(nft: any) {
+  if (!nft) return;
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO nfts (id, title, description, image_url, price_ton, price_usdt, rarity, max_supply, minted_count, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (id) DO UPDATE SET
+         title = EXCLUDED.title,
+         description = EXCLUDED.description,
+         image_url = EXCLUDED.image_url,
+         price_ton = EXCLUDED.price_ton,
+         price_usdt = EXCLUDED.price_usdt,
+         rarity = EXCLUDED.rarity,
+         max_supply = EXCLUDED.max_supply,
+         minted_count = EXCLUDED.minted_count,
+         is_active = EXCLUDED.is_active`,
+      [
+        Number(nft.id),
+        nft.title,
+        nft.description || "",
+        nft.image_url,
+        Number(nft.price_ton) || 1.0,
+        Number(nft.price_usdt) || 5.0,
+        nft.rarity || "Rare",
+        Number(nft.max_supply) || 100,
+        Number(nft.minted_count) || 0,
+        nft.is_active === 0 ? 0 : 1,
+      ]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE NFT SYNC ERROR]", err.message);
+  }
+}
+
+export async function deleteNftFromSupabase(nftId: number) {
+  try {
+    const pool = getSupabasePool();
+    await pool.query(`DELETE FROM nfts WHERE id = $1`, [nftId]);
+  } catch (err: any) {
+    console.warn("[SUPABASE DELETE NFT ERROR]", err.message);
+  }
+}
+
+export async function syncNftOrderToSupabase(order: any) {
+  if (!order) return;
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO nft_orders (id, user_id, nft_id, amount, currency, network, wallet_address, tx_hash, status, completed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (id) DO UPDATE SET
+         wallet_address = COALESCE(EXCLUDED.wallet_address, nft_orders.wallet_address),
+         tx_hash = COALESCE(EXCLUDED.tx_hash, nft_orders.tx_hash),
+         status = EXCLUDED.status,
+         completed_at = EXCLUDED.completed_at`,
+      [
+        order.id,
+        Number(order.user_id),
+        Number(order.nft_id),
+        Number(order.amount),
+        order.currency || "TON",
+        order.network || "ton",
+        order.wallet_address || null,
+        order.tx_hash || null,
+        order.status || "pending",
+        order.completed_at || null,
+      ]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE NFT ORDER SYNC ERROR]", err.message);
+  }
+}
+
+export async function syncUserNftToSupabase(unft: any) {
+  if (!unft) return;
+  try {
+    const pool = getSupabasePool();
+    await pool.query(
+      `INSERT INTO user_nfts (user_id, nft_id, order_id, purchase_price, currency, network, tx_hash, wallet_address)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (order_id) DO NOTHING`,
+      [
+        Number(unft.user_id),
+        Number(unft.nft_id),
+        unft.order_id,
+        Number(unft.purchase_price),
+        unft.currency || "TON",
+        unft.network || "ton",
+        unft.tx_hash,
+        unft.wallet_address,
+      ]
+    );
+  } catch (err: any) {
+    console.warn("[SUPABASE USER NFT SYNC ERROR]", err.message);
   }
 }
 
@@ -311,11 +435,69 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
     console.log("[SUPABASE] Hydrating local store from Supabase...");
     const client = await pool.connect();
     try {
+      // 0. Ensure new tables & columns exist in Supabase
+      try {
+        await client.query(`
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS evm_wallet TEXT DEFAULT NULL;
+          ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_paid_usdt NUMERIC(12, 2) DEFAULT 0;
+          ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_tx_hash TEXT DEFAULT NULL;
+          ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_network TEXT DEFAULT NULL;
+          ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS withdrawals_enabled INT DEFAULT 1;
+          ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_ton_wallet TEXT DEFAULT NULL;
+          ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_evm_wallet TEXT DEFAULT NULL;
+          ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_price_usd NUMERIC(10, 4) DEFAULT 5.00;
+
+          CREATE TABLE IF NOT EXISTS nfts (
+            id SERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            description TEXT,
+            image_url TEXT NOT NULL,
+            price_ton NUMERIC(12, 4) NOT NULL DEFAULT 1.0,
+            price_usdt NUMERIC(12, 2) NOT NULL DEFAULT 5.00,
+            rarity TEXT DEFAULT 'Rare',
+            max_supply INT DEFAULT 100,
+            minted_count INT DEFAULT 0,
+            is_active INT DEFAULT 1,
+            created_at TIMESTAMPTZ DEFAULT NOW()
+          );
+
+          CREATE TABLE IF NOT EXISTS nft_orders (
+            id TEXT PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            nft_id INT NOT NULL REFERENCES nfts(id) ON DELETE CASCADE,
+            amount NUMERIC(12, 4) NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'TON',
+            network TEXT NOT NULL DEFAULT 'ton',
+            wallet_address TEXT,
+            tx_hash TEXT UNIQUE,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            completed_at TIMESTAMPTZ DEFAULT NULL
+          );
+
+          CREATE TABLE IF NOT EXISTS user_nfts (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            nft_id INT NOT NULL REFERENCES nfts(id) ON DELETE CASCADE,
+            order_id TEXT UNIQUE NOT NULL,
+            purchase_price NUMERIC(12, 4) NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'TON',
+            network TEXT NOT NULL DEFAULT 'ton',
+            tx_hash TEXT NOT NULL,
+            wallet_address TEXT NOT NULL,
+            purchased_at TIMESTAMPTZ DEFAULT NOW()
+          );
+        `);
+      } catch (schemaErr: any) {
+        console.warn("[SUPABASE] Schema auto-migration note:", schemaErr.message);
+      }
+
       // 1. Users
       const usersRes = await client.query("SELECT * FROM users");
       const insertUser = sdb.prepare(`
-        INSERT INTO users (id, telegram_id, username, first_name, last_name, auth_token, balance_usdt, country_code, country_name, country_rank, country_points, streak, completed_days, last_checkin_date, referral_code, referred_by_id, referral_reward_paid)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO users (id, telegram_id, username, first_name, last_name, auth_token, balance_usdt, country_code, country_name, country_rank, country_points, streak, completed_days, last_checkin_date, referral_code, referred_by_id, referral_reward_paid, ton_wallet, evm_wallet)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (telegram_id) DO UPDATE SET
           balance_usdt = excluded.balance_usdt,
           country_code = excluded.country_code,
@@ -327,7 +509,9 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
           last_checkin_date = excluded.last_checkin_date,
           referral_code = excluded.referral_code,
           referred_by_id = excluded.referred_by_id,
-          referral_reward_paid = excluded.referral_reward_paid
+          referral_reward_paid = excluded.referral_reward_paid,
+          ton_wallet = COALESCE(excluded.ton_wallet, users.ton_wallet),
+          evm_wallet = COALESCE(excluded.evm_wallet, users.evm_wallet)
       `);
 
       for (const u of usersRes.rows) {
@@ -348,7 +532,9 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
           u.last_checkin_date ?? null,
           u.referral_code ?? ("ref_" + u.telegram_id),
           u.referred_by_id ? Number(u.referred_by_id) : null,
-          u.referral_reward_paid ? Number(u.referral_reward_paid) : 0
+          u.referral_reward_paid ? Number(u.referral_reward_paid) : 0,
+          u.ton_wallet ?? null,
+          u.evm_wallet ?? null
         );
       }
 
@@ -375,20 +561,28 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
         if (settingsRes.rows.length > 0) {
           const s = settingsRes.rows[0];
           sdb.prepare(`
-            INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt)
-            VALUES (1, ?, ?, ?, ?, ?)
+            INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET
               welcome_bonus_usdt = excluded.welcome_bonus_usdt,
               referral_reward_usdt = excluded.referral_reward_usdt,
               min_withdraw_usdt = excluded.min_withdraw_usdt,
               withdraw_fee_usdt = excluded.withdraw_fee_usdt,
-              prize_pool_usdt = excluded.prize_pool_usdt
+              prize_pool_usdt = excluded.prize_pool_usdt,
+              withdrawals_enabled = excluded.withdrawals_enabled,
+              admin_ton_wallet = excluded.admin_ton_wallet,
+              admin_evm_wallet = excluded.admin_evm_wallet,
+              ton_price_usd = excluded.ton_price_usd
           `).run(
             Number(s.welcome_bonus_usdt) || 2.0,
             Number(s.referral_reward_usdt) || 0.5,
             Number(s.min_withdraw_usdt) || 15.0,
-            Number(s.withdraw_fee_usdt) || 0.0,
-            Number(s.prize_pool_usdt) || 50000.0
+            Number(s.withdraw_fee_usdt) ?? 0.0,
+            Number(s.prize_pool_usdt) || 50000.0,
+            s.withdrawals_enabled === 0 || s.withdrawals_enabled === false ? 0 : 1,
+            s.admin_ton_wallet ?? null,
+            s.admin_evm_wallet ?? null,
+            Number(s.ton_price_usd) || 5.0
           );
         }
       } catch (e: any) {
@@ -399,11 +593,14 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
       try {
         const wdRes = await client.query("SELECT * FROM withdrawals");
         const insertWd = sdb.prepare(`
-          INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, tx_hash, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, tx_hash, fee_paid_usdt, fee_tx_hash, fee_network, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET
             status = excluded.status,
-            tx_hash = excluded.tx_hash
+            tx_hash = excluded.tx_hash,
+            fee_paid_usdt = COALESCE(excluded.fee_paid_usdt, withdrawals.fee_paid_usdt),
+            fee_tx_hash = COALESCE(excluded.fee_tx_hash, withdrawals.fee_tx_hash),
+            fee_network = COALESCE(excluded.fee_network, withdrawals.fee_network)
         `);
         for (const w of wdRes.rows) {
           insertWd.run(
@@ -414,6 +611,9 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
             w.wallet_address || "",
             w.status || "processing",
             w.tx_hash ?? null,
+            Number(w.fee_paid_usdt) || 0,
+            w.fee_tx_hash ?? null,
+            w.fee_network ?? null,
             w.created_at ? new Date(w.created_at).toISOString() : new Date().toISOString()
           );
         }
@@ -539,6 +739,93 @@ export async function pullFromSupabase(sdb: any): Promise<boolean> {
         }
       } catch (e: any) {
         console.warn("[SUPABASE] User tasks hydration note:", e.message);
+      }
+
+      // 8a. NFTs, Orders & Ownership
+      try {
+        const nftsRes = await client.query("SELECT * FROM nfts");
+        if (nftsRes.rows.length > 0) {
+          const insertNft = sdb.prepare(`
+            INSERT INTO nfts (id, title, description, image_url, price_ton, price_usdt, rarity, max_supply, minted_count, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+              title = excluded.title,
+              description = excluded.description,
+              image_url = excluded.image_url,
+              price_ton = excluded.price_ton,
+              price_usdt = excluded.price_usdt,
+              rarity = excluded.rarity,
+              max_supply = excluded.max_supply,
+              minted_count = excluded.minted_count,
+              is_active = excluded.is_active
+          `);
+          for (const n of nftsRes.rows) {
+            insertNft.run(
+              Number(n.id),
+              String(n.title),
+              n.description ?? "",
+              String(n.image_url),
+              Number(n.price_ton) || 1.0,
+              Number(n.price_usdt) || 5.0,
+              String(n.rarity || "Rare"),
+              Number(n.max_supply) || 100,
+              Number(n.minted_count) || 0,
+              n.is_active === 0 ? 0 : 1,
+              n.created_at ? new Date(n.created_at).toISOString() : new Date().toISOString()
+            );
+          }
+        }
+
+        const ordersRes = await client.query("SELECT * FROM nft_orders");
+        if (ordersRes.rows.length > 0) {
+          const insertOrder = sdb.prepare(`
+            INSERT INTO nft_orders (id, user_id, nft_id, amount, currency, network, wallet_address, tx_hash, status, created_at, completed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+              wallet_address = COALESCE(excluded.wallet_address, nft_orders.wallet_address),
+              tx_hash = COALESCE(excluded.tx_hash, nft_orders.tx_hash),
+              status = excluded.status,
+              completed_at = excluded.completed_at
+          `);
+          for (const o of ordersRes.rows) {
+            insertOrder.run(
+              String(o.id),
+              Number(o.user_id),
+              Number(o.nft_id),
+              Number(o.amount) || 0,
+              String(o.currency || "TON"),
+              String(o.network || "ton"),
+              o.wallet_address ?? null,
+              o.tx_hash ?? null,
+              String(o.status || "pending"),
+              o.created_at ? new Date(o.created_at).toISOString() : new Date().toISOString(),
+              o.completed_at ? new Date(o.completed_at).toISOString() : null
+            );
+          }
+        }
+
+        const userNftsRes = await client.query("SELECT * FROM user_nfts");
+        if (userNftsRes.rows.length > 0) {
+          const insertUserNft = sdb.prepare(`
+            INSERT OR IGNORE INTO user_nfts (user_id, nft_id, order_id, purchase_price, currency, network, tx_hash, wallet_address, purchased_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+          for (const un of userNftsRes.rows) {
+            insertUserNft.run(
+              Number(un.user_id),
+              Number(un.nft_id),
+              String(un.order_id),
+              Number(un.purchase_price) || 0,
+              String(un.currency || "TON"),
+              String(un.network || "ton"),
+              String(un.tx_hash),
+              String(un.wallet_address),
+              un.purchased_at ? new Date(un.purchased_at).toISOString() : new Date().toISOString()
+            );
+          }
+        }
+      } catch (e: any) {
+        console.warn("[SUPABASE] NFT hydration note:", e.message);
       }
 
       // 8b. Reconcile missing task rewards for hydrated users

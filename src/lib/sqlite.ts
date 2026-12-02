@@ -21,6 +21,10 @@ import {
   deleteTaskFromSupabase,
   syncSystemSettingsToSupabase,
   syncStreakConfigToSupabase,
+  syncNftToSupabase,
+  deleteNftFromSupabase,
+  syncNftOrderToSupabase,
+  syncUserNftToSupabase,
 } from "@/lib/supabaseSync";
 import { WORLD_COUNTRIES } from "../data/worldCountries";
 
@@ -186,6 +190,51 @@ function initSchema(db: DatabaseSync) {
       can_manage_streak INTEGER DEFAULT 1,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS nfts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      description TEXT,
+      image_url TEXT NOT NULL,
+      price_ton REAL NOT NULL DEFAULT 1.0,
+      price_usdt REAL NOT NULL DEFAULT 5.00,
+      rarity TEXT DEFAULT 'Rare',
+      max_supply INTEGER DEFAULT 100,
+      minted_count INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS nft_orders (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      nft_id INTEGER NOT NULL,
+      amount REAL NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'TON',
+      network TEXT NOT NULL DEFAULT 'ton',
+      wallet_address TEXT,
+      tx_hash TEXT UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      completed_at TEXT DEFAULT NULL,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(nft_id) REFERENCES nfts(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS user_nfts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      nft_id INTEGER NOT NULL,
+      order_id TEXT UNIQUE NOT NULL,
+      purchase_price REAL NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'TON',
+      network TEXT NOT NULL DEFAULT 'ton',
+      tx_hash TEXT NOT NULL,
+      wallet_address TEXT NOT NULL,
+      purchased_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(nft_id) REFERENCES nfts(id) ON DELETE CASCADE
+    );
   `);
 
   // Initialize master admin in database strictly if ADMIN_TELEGRAM_IDS is set
@@ -225,14 +274,71 @@ function initSchema(db: DatabaseSync) {
     `).run();
   }
 
-  // Migration: Ensure referral_reward_paid exists in users
+  // Migration: Ensure referral_reward_paid, ton_wallet, evm_wallet exist in users
   try {
     const colInfo = db.prepare("PRAGMA table_info(users)").all() as any[];
     if (!colInfo.some((c: any) => c.name === "referral_reward_paid")) {
       db.exec("ALTER TABLE users ADD COLUMN referral_reward_paid INTEGER DEFAULT 0;");
     }
+    if (!colInfo.some((c: any) => c.name === "ton_wallet")) {
+      db.exec("ALTER TABLE users ADD COLUMN ton_wallet TEXT DEFAULT NULL;");
+    }
+    if (!colInfo.some((c: any) => c.name === "evm_wallet")) {
+      db.exec("ALTER TABLE users ADD COLUMN evm_wallet TEXT DEFAULT NULL;");
+    }
   } catch (e: any) {
-    console.warn("Migration notice (referral_reward_paid):", e?.message);
+    console.warn("Migration notice (users):", e?.message);
+  }
+
+  // Migration: Ensure withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd exist in system_settings
+  try {
+    const ssCols = db.prepare("PRAGMA table_info(system_settings)").all() as any[];
+    if (!ssCols.some((c: any) => c.name === "withdrawals_enabled")) {
+      db.exec("ALTER TABLE system_settings ADD COLUMN withdrawals_enabled INTEGER DEFAULT 1;");
+    }
+    if (!ssCols.some((c: any) => c.name === "admin_ton_wallet")) {
+      db.exec("ALTER TABLE system_settings ADD COLUMN admin_ton_wallet TEXT DEFAULT NULL;");
+    }
+    if (!ssCols.some((c: any) => c.name === "admin_evm_wallet")) {
+      db.exec("ALTER TABLE system_settings ADD COLUMN admin_evm_wallet TEXT DEFAULT NULL;");
+    }
+    if (!ssCols.some((c: any) => c.name === "ton_price_usd")) {
+      db.exec("ALTER TABLE system_settings ADD COLUMN ton_price_usd REAL DEFAULT 5.00;");
+    }
+  } catch (e: any) {
+    console.warn("Migration notice (system_settings):", e?.message);
+  }
+
+  // Migration: Ensure fee_paid_usdt, fee_tx_hash, fee_network exist in withdrawals
+  try {
+    const wdCols = db.prepare("PRAGMA table_info(withdrawals)").all() as any[];
+    if (!wdCols.some((c: any) => c.name === "fee_paid_usdt")) {
+      db.exec("ALTER TABLE withdrawals ADD COLUMN fee_paid_usdt REAL DEFAULT 0;");
+    }
+    if (!wdCols.some((c: any) => c.name === "fee_tx_hash")) {
+      db.exec("ALTER TABLE withdrawals ADD COLUMN fee_tx_hash TEXT DEFAULT NULL;");
+    }
+    if (!wdCols.some((c: any) => c.name === "fee_network")) {
+      db.exec("ALTER TABLE withdrawals ADD COLUMN fee_network TEXT DEFAULT NULL;");
+    }
+  } catch (e: any) {
+    console.warn("Migration notice (withdrawals):", e?.message);
+  }
+
+  // Seed default NFTs if empty
+  try {
+    const nftCount = (db.prepare("SELECT COUNT(*) as cnt FROM nfts").get() as any)?.cnt || 0;
+    if (nftCount === 0) {
+      const insertNft = db.prepare(`
+        INSERT INTO nfts (id, title, description, image_url, price_ton, price_usdt, rarity, max_supply, minted_count, is_active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+      `);
+      insertNft.run(1, "Santa Genesis Pass", "Exclusive founding member NFT with priority rewards & guild prestige.", "/assets/gift_box_3d.webp", 0.5, 2.50, "Legendary", 100);
+      insertNft.run(2, "Golden Crown Crest", "Royal Christmas Guild badge granting verified VIP holder status.", "/assets/country_crown.webp", 1.0, 5.00, "Mythic", 50);
+      insertNft.run(3, "Frosty Globe Relic", "Limited winter edition collectible representing global guild unity.", "/assets/country_globe.webp", 0.3, 1.50, "Rare", 250);
+    }
+  } catch (e: any) {
+    console.warn("NFT seed notice:", e?.message);
   }
 
   // Initialize countries: ensure all world countries are present
@@ -334,6 +440,8 @@ export interface UserRow {
   referral_code: string;
   referred_by_id: number | null;
   referral_reward_paid?: number;
+  ton_wallet?: string | null;
+  evm_wallet?: string | null;
   created_at: string;
   last_active_at: string;
 }
@@ -576,7 +684,7 @@ export const sqliteDB = {
     try {
       const txSumRow = db.prepare(`
         SELECT COALESCE(SUM(CASE 
-          WHEN type = 'withdrawal_debit' THEN -amount_usdt 
+          WHEN type = 'withdrawal_debit' THEN -ABS(amount_usdt)
           ELSE amount_usdt 
         END), 0) as total
         FROM transactions WHERE user_id = ?
@@ -908,22 +1016,32 @@ export const sqliteDB = {
 
   getSystemSettings: () => {
     const db = getDB();
-    const row = db.prepare("SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt FROM system_settings WHERE id = 1").get() as any;
+    const row = db.prepare("SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd FROM system_settings WHERE id = 1").get() as any;
+    const defaultTonWallet = process.env.NEXT_PUBLIC_ADMIN_TON_WALLET || process.env.ADMIN_TON_WALLET || "";
+    const defaultEvmWallet = process.env.NEXT_PUBLIC_ADMIN_EVM_WALLET || process.env.ADMIN_EVM_WALLET || "";
     if (!row) {
       return {
         welcome_bonus_usdt: 2.00,
         referral_reward_usdt: 0.50,
         min_withdraw: 15.00,
-        withdraw_fee: 0.00,
+        withdraw_fee: 0.50,
         prize_pool_usdt: 50000.00,
+        withdrawals_enabled: true,
+        admin_ton_wallet: defaultTonWallet,
+        admin_evm_wallet: defaultEvmWallet,
+        ton_price_usd: 5.00,
       };
     }
     return {
       welcome_bonus_usdt: Number(row.welcome_bonus_usdt) || 2.00,
       referral_reward_usdt: Number(row.referral_reward_usdt) || 0.50,
       min_withdraw: Number(row.min_withdraw_usdt) || 15.00,
-      withdraw_fee: Number(row.withdraw_fee_usdt) || 0.00,
+      withdraw_fee: row.withdraw_fee_usdt !== null && row.withdraw_fee_usdt !== undefined ? Number(row.withdraw_fee_usdt) : 0.00,
       prize_pool_usdt: Number(row.prize_pool_usdt) || 50000.00,
+      withdrawals_enabled: row.withdrawals_enabled === 0 ? false : true,
+      admin_ton_wallet: row.admin_ton_wallet || defaultTonWallet,
+      admin_evm_wallet: row.admin_evm_wallet || defaultEvmWallet,
+      ton_price_usd: Number(row.ton_price_usd) || 5.00,
     };
   },
 
@@ -935,6 +1053,10 @@ export const sqliteDB = {
     withdraw_fee?: number;
     withdraw_fee_usdt?: number;
     prize_pool_usdt?: number;
+    withdrawals_enabled?: boolean | number;
+    admin_ton_wallet?: string;
+    admin_evm_wallet?: string;
+    ton_price_usd?: number;
   }) => {
     const db = getDB();
     const current = sqliteDB.getSystemSettings();
@@ -943,18 +1065,28 @@ export const sqliteDB = {
     const minWd = settings.min_withdraw !== undefined ? Math.max(0, Number(settings.min_withdraw)) : (settings.min_withdraw_usdt !== undefined ? Math.max(0, Number(settings.min_withdraw_usdt)) : current.min_withdraw);
     const fee = settings.withdraw_fee !== undefined ? Math.max(0, Number(settings.withdraw_fee)) : (settings.withdraw_fee_usdt !== undefined ? Math.max(0, Number(settings.withdraw_fee_usdt)) : current.withdraw_fee);
     const prize = settings.prize_pool_usdt !== undefined ? Math.max(0, Number(settings.prize_pool_usdt)) : current.prize_pool_usdt;
+    const wdEnabled = settings.withdrawals_enabled !== undefined
+      ? (settings.withdrawals_enabled === false || settings.withdrawals_enabled === 0 ? 0 : 1)
+      : (current.withdrawals_enabled ? 1 : 0);
+    const adminTon = settings.admin_ton_wallet !== undefined ? String(settings.admin_ton_wallet).trim() : (current.admin_ton_wallet || "");
+    const adminEvm = settings.admin_evm_wallet !== undefined ? String(settings.admin_evm_wallet).trim() : (current.admin_evm_wallet || "");
+    const tonPrice = settings.ton_price_usd !== undefined ? Math.max(0.01, Number(settings.ton_price_usd)) : (current.ton_price_usd || 5.00);
 
     db.prepare(`
-      INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, updated_at)
-      VALUES (1, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(id) DO UPDATE SET
         welcome_bonus_usdt = excluded.welcome_bonus_usdt,
         referral_reward_usdt = excluded.referral_reward_usdt,
         min_withdraw_usdt = excluded.min_withdraw_usdt,
         withdraw_fee_usdt = excluded.withdraw_fee_usdt,
         prize_pool_usdt = excluded.prize_pool_usdt,
+        withdrawals_enabled = excluded.withdrawals_enabled,
+        admin_ton_wallet = excluded.admin_ton_wallet,
+        admin_evm_wallet = excluded.admin_evm_wallet,
+        ton_price_usd = excluded.ton_price_usd,
         updated_at = CURRENT_TIMESTAMP
-    `).run(welcome, referral, minWd, fee, prize);
+    `).run(welcome, referral, minWd, fee, prize, wdEnabled, adminTon || null, adminEvm || null, tonPrice);
 
     const updatedSettings = sqliteDB.getSystemSettings();
     syncSystemSettingsToSupabase(updatedSettings);
@@ -1129,12 +1261,23 @@ export const sqliteDB = {
     return db.prepare("SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 50").all(userId);
   },
 
-  requestWithdrawal: (userId: number, wallet: string, fee?: number) => {
+  requestWithdrawal: (
+    userId: number,
+    wallet: string,
+    fee?: number,
+    feeTxHash?: string | null,
+    feeNetwork?: string | null
+  ) => {
     const db = getDB();
     const user = sqliteDB.getUserById(userId);
     if (!user) throw new Error("User not found");
-    const amount = Number(user.balance_usdt.toFixed(2));
     const sysSettings = sqliteDB.getSystemSettings();
+
+    if (!sysSettings.withdrawals_enabled) {
+      throw new Error("Withdrawals are currently paused by the administrator. Please check back later.");
+    }
+
+    const amount = Number(user.balance_usdt.toFixed(2));
     const minWithdraw = sysSettings.min_withdraw || 15.0;
     const effectiveFee = fee !== undefined ? fee : (sysSettings.withdraw_fee || 0.0);
 
@@ -1142,22 +1285,45 @@ export const sqliteDB = {
       throw new Error(`Minimum withdrawal amount is ${minWithdraw.toFixed(2)} USDT`);
     }
 
-    const sendAmount = Math.max(0, Number((amount - effectiveFee).toFixed(2)));
+    if (effectiveFee > 0) {
+      if (!feeTxHash || !String(feeTxHash).trim()) {
+        throw new Error(`Please pay the $${effectiveFee.toFixed(2)} verification fee via your connected wallet before submitting.`);
+      }
+      const cleanFeeHash = String(feeTxHash).trim();
+      const dupWd = db.prepare("SELECT id FROM withdrawals WHERE fee_tx_hash = ?").get(cleanFeeHash);
+      const dupNft = db.prepare("SELECT id FROM nft_orders WHERE tx_hash = ?").get(cleanFeeHash);
+      if (dupWd || dupNft) {
+        throw new Error("This payment transaction has already been used.");
+      }
+    }
+
+    // Because user paid verification fee upfront when effectiveFee > 0, they receive 100% of their balance
+    const sendAmount = effectiveFee > 0 ? amount : Math.max(0, Number((amount - effectiveFee).toFixed(2)));
     const wdId = `wd_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const nowIso = new Date().toISOString();
 
     db.prepare("UPDATE users SET balance_usdt = 0.00 WHERE id = ?").run(userId);
 
     db.prepare(`
-      INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, created_at)
-      VALUES (?, ?, ?, ?, ?, 'processing', ?)
-    `).run(wdId, userId, amount, sendAmount, wallet, nowIso);
+      INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, fee_paid_usdt, fee_tx_hash, fee_network, created_at)
+      VALUES (?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?)
+    `).run(wdId, userId, amount, sendAmount, wallet, effectiveFee, feeTxHash || null, feeNetwork || null, nowIso);
 
     const txId = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     db.prepare("INSERT INTO transactions (id, user_id, type, amount_usdt, description, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(txId, userId, "withdrawal_debit", -amount, `Withdrawal to ${wallet.substring(0, 8)}...`, nowIso);
 
-    syncWithdrawalToSupabase({ id: wdId, user_id: userId, amount_usdt: amount, send_usdt: sendAmount, wallet_address: wallet, status: "processing" });
+    syncWithdrawalToSupabase({
+      id: wdId,
+      user_id: userId,
+      amount_usdt: amount,
+      send_usdt: sendAmount,
+      wallet_address: wallet,
+      status: "processing",
+      fee_paid_usdt: effectiveFee,
+      fee_tx_hash: feeTxHash || null,
+      fee_network: feeNetwork || null,
+    });
     syncTransactionToSupabase({ id: txId, user_id: userId, type: "withdrawal_debit", amount_usdt: -amount, description: `Withdrawal to ${wallet.substring(0, 8)}...` });
     const u = sqliteDB.getUserById(userId);
     if (u) syncUserToSupabase(u);
@@ -1167,6 +1333,8 @@ export const sqliteDB = {
       amount,
       sendAmount,
       wallet,
+      fee_paid_usdt: effectiveFee,
+      fee_tx_hash: feeTxHash || null,
       status: "processing",
     };
   },
@@ -1183,6 +1351,9 @@ export const sqliteDB = {
       wallet_address: w.wallet_address || w.wallet || "",
       status: w.status,
       tx_hash: w.tx_hash,
+      fee_paid_usdt: w.fee_paid_usdt || 0,
+      fee_tx_hash: w.fee_tx_hash || null,
+      fee_network: w.fee_network || null,
       created_at: w.created_at,
     }));
   },
@@ -1515,6 +1686,255 @@ export const sqliteDB = {
 
   getMasterAdminIds: (): string[] => {
     return MASTER_ADMIN_TELEGRAM_IDS;
+  },
+
+  // === WALLET & NFT PROGRAM OPERATIONS ===
+  updateUserWallet: (userId: number, network: "ton" | "evm", address: string | null) => {
+    const db = getDB();
+    const col = network === "ton" ? "ton_wallet" : "evm_wallet";
+    db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(address ? address.trim() : null, userId);
+    const updated = sqliteDB.getUserById(userId);
+    if (updated) syncUserToSupabase(updated);
+    return updated;
+  },
+
+  getNfts: (includeInactive = false) => {
+    const db = getDB();
+    if (includeInactive) {
+      return db.prepare("SELECT * FROM nfts ORDER BY id ASC").all();
+    }
+    return db.prepare("SELECT * FROM nfts WHERE is_active = 1 ORDER BY id ASC").all();
+  },
+
+  getNftById: (id: number) => {
+    const db = getDB();
+    return db.prepare("SELECT * FROM nfts WHERE id = ?").get(id) as any;
+  },
+
+  createNft: (nft: {
+    title: string;
+    description?: string;
+    image_url: string;
+    price_ton: number;
+    price_usdt: number;
+    rarity?: string;
+    max_supply?: number;
+  }) => {
+    const db = getDB();
+    const res = db.prepare(`
+      INSERT INTO nfts (title, description, image_url, price_ton, price_usdt, rarity, max_supply, minted_count, is_active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1)
+    `).run(
+      nft.title.trim(),
+      (nft.description || "").trim(),
+      nft.image_url.trim(),
+      Math.max(0.01, Number(nft.price_ton) || 1.0),
+      Math.max(0.1, Number(nft.price_usdt) || 5.0),
+      nft.rarity || "Rare",
+      Math.max(0, Number(nft.max_supply) || 100)
+    );
+    const created = sqliteDB.getNftById(Number(res.lastInsertRowid));
+    if (created) syncNftToSupabase(created);
+    return created;
+  },
+
+  updateNft: (id: number, updates: {
+    title?: string;
+    description?: string;
+    image_url?: string;
+    price_ton?: number;
+    price_usdt?: number;
+    rarity?: string;
+    max_supply?: number;
+    is_active?: number;
+  }) => {
+    const db = getDB();
+    const existing = sqliteDB.getNftById(id);
+    if (!existing) throw new Error("NFT not found");
+
+    db.prepare(`
+      UPDATE nfts SET
+        title = ?,
+        description = ?,
+        image_url = ?,
+        price_ton = ?,
+        price_usdt = ?,
+        rarity = ?,
+        max_supply = ?,
+        is_active = ?
+      WHERE id = ?
+    `).run(
+      updates.title !== undefined ? updates.title.trim() : existing.title,
+      updates.description !== undefined ? updates.description.trim() : existing.description,
+      updates.image_url !== undefined ? updates.image_url.trim() : existing.image_url,
+      updates.price_ton !== undefined ? Math.max(0.01, Number(updates.price_ton)) : existing.price_ton,
+      updates.price_usdt !== undefined ? Math.max(0.1, Number(updates.price_usdt)) : existing.price_usdt,
+      updates.rarity !== undefined ? updates.rarity : existing.rarity,
+      updates.max_supply !== undefined ? Math.max(0, Number(updates.max_supply)) : existing.max_supply,
+      updates.is_active !== undefined ? (updates.is_active ? 1 : 0) : existing.is_active,
+      id
+    );
+    const updated = sqliteDB.getNftById(id);
+    if (updated) syncNftToSupabase(updated);
+    return updated;
+  },
+
+  deleteNft: (id: number) => {
+    const db = getDB();
+    deleteNftFromSupabase(id);
+    db.prepare("DELETE FROM nfts WHERE id = ?").run(id);
+    return { deleted: true, id };
+  },
+
+  getUserNfts: (userId: number) => {
+    const db = getDB();
+    return db.prepare(`
+      SELECT un.*, n.title, n.description, n.image_url, n.rarity
+      FROM user_nfts un
+      JOIN nfts n ON un.nft_id = n.id
+      WHERE un.user_id = ?
+      ORDER BY un.purchased_at DESC
+    `).all(userId);
+  },
+
+  getAllNftOwners: (currentUserId?: number) => {
+    const db = getDB();
+    const rows = db.prepare(`
+      SELECT 
+        u.id as user_id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        u.country_code,
+        COUNT(un.id) as nft_count,
+        COALESCE(SUM(CASE WHEN un.currency = 'USDT' THEN un.purchase_price ELSE un.purchase_price * COALESCE((SELECT ton_price_usd FROM system_settings WHERE id = 1), 5.0) END), 0) as total_spent_usdt
+      FROM user_nfts un
+      JOIN users u ON un.user_id = u.id
+      GROUP BY u.id
+      ORDER BY nft_count DESC, total_spent_usdt DESC
+      LIMIT 50
+    `).all() as any[];
+
+    const getOwnedList = db.prepare(`
+      SELECT n.id, n.title, n.image_url, n.rarity
+      FROM user_nfts un
+      JOIN nfts n ON un.nft_id = n.id
+      WHERE un.user_id = ?
+      ORDER BY un.purchased_at DESC
+    `);
+
+    return rows.map((r) => ({
+      user_id: r.user_id,
+      name: `${r.first_name || ""} ${r.last_name || ""}`.trim() || (r.username ? `@${r.username}` : `User #${r.user_id}`),
+      username: r.username || null,
+      country_code: r.country_code || null,
+      nft_count: Number(r.nft_count) || 0,
+      total_spent_usdt: Number(Number(r.total_spent_usdt || 0).toFixed(2)),
+      nfts: getOwnedList.all(r.user_id) as any[],
+      is_me: currentUserId ? Number(r.user_id) === Number(currentUserId) : false,
+    }));
+  },
+
+  createNftOrder: (
+    userId: number,
+    nftId: number,
+    currency: "TON" | "USDT",
+    network: "ton" | "bsc",
+    walletAddress: string
+  ) => {
+    const db = getDB();
+    const nft = sqliteDB.getNftById(nftId);
+    if (!nft || nft.is_active === 0) throw new Error("NFT is not available for purchase");
+    if (nft.max_supply > 0 && nft.minted_count >= nft.max_supply) {
+      throw new Error("This NFT collection is sold out!");
+    }
+
+    const amount = currency === "USDT" ? Number(nft.price_usdt) : Number(nft.price_ton);
+    const orderId = `nftord_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const nowIso = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO nft_orders (id, user_id, nft_id, amount, currency, network, wallet_address, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+    `).run(orderId, userId, nftId, amount, currency, network, walletAddress || null, nowIso);
+
+    const order = db.prepare("SELECT * FROM nft_orders WHERE id = ?").get(orderId) as any;
+    syncNftOrderToSupabase(order);
+    return { order, nft };
+  },
+
+  completeNftOrder: (
+    userId: number,
+    orderId: string,
+    txHash: string,
+    walletAddress: string,
+    network: "ton" | "bsc"
+  ) => {
+    const db = getDB();
+    const cleanHash = String(txHash || "").trim();
+    if (!cleanHash) throw new Error("Transaction hash / BOC is required to verify payment");
+
+    const order = db.prepare("SELECT * FROM nft_orders WHERE id = ?").get(orderId) as any;
+    if (!order) throw new Error("Order not found");
+    if (Number(order.user_id) !== Number(userId)) {
+      throw new Error("Unauthorized: Order does not belong to this Telegram account");
+    }
+    if (order.status === "completed") {
+      throw new Error("This order has already been completed");
+    }
+
+    // Replay-attack protection across both NFT orders and withdrawal fees
+    const dupNft = db.prepare("SELECT id FROM nft_orders WHERE tx_hash = ? AND id != ?").get(cleanHash, orderId);
+    const dupWd = db.prepare("SELECT id FROM withdrawals WHERE fee_tx_hash = ?").get(cleanHash);
+    if (dupNft || dupWd) {
+      throw new Error("Duplicate transaction hash detected. Payment rejected.");
+    }
+
+    const nft = sqliteDB.getNftById(Number(order.nft_id));
+    if (!nft) throw new Error("NFT not found");
+    if (nft.max_supply > 0 && nft.minted_count >= nft.max_supply) {
+      throw new Error("Sold out before confirmation completed");
+    }
+
+    const nowIso = new Date().toISOString();
+
+    db.prepare(`
+      UPDATE nft_orders
+      SET status = 'completed', tx_hash = ?, wallet_address = ?, network = ?, completed_at = ?
+      WHERE id = ?
+    `).run(cleanHash, walletAddress, network, nowIso, orderId);
+
+    db.prepare(`
+      INSERT INTO user_nfts (user_id, nft_id, order_id, purchase_price, currency, network, tx_hash, wallet_address, purchased_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, nft.id, orderId, order.amount, order.currency, network, cleanHash, walletAddress, nowIso);
+
+    db.prepare(`UPDATE nfts SET minted_count = minted_count + 1 WHERE id = ?`).run(nft.id);
+
+    // Sync all updates to Supabase
+    const updatedOrder = db.prepare("SELECT * FROM nft_orders WHERE id = ?").get(orderId) as any;
+    const updatedNft = sqliteDB.getNftById(nft.id);
+    const createdUserNft = db.prepare("SELECT * FROM user_nfts WHERE order_id = ?").get(orderId) as any;
+    syncNftOrderToSupabase(updatedOrder);
+    syncNftToSupabase(updatedNft);
+    syncUserNftToSupabase(createdUserNft);
+
+    // Save user's connected wallet if not yet saved
+    sqliteDB.updateUserWallet(userId, network === "ton" ? "ton" : "evm", walletAddress);
+
+    return { order: updatedOrder, nft: updatedNft, userNft: createdUserNft };
+  },
+
+  getAllNftOrders: () => {
+    const db = getDB();
+    return db.prepare(`
+      SELECT o.*, n.title as nft_title, n.image_url, n.rarity, u.telegram_id, u.username, u.first_name
+      FROM nft_orders o
+      JOIN nfts n ON o.nft_id = n.id
+      JOIN users u ON o.user_id = u.id
+      ORDER BY o.created_at DESC
+      LIMIT 100
+    `).all();
   },
 };
 
