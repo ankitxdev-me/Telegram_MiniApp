@@ -482,9 +482,12 @@ export async function POST(req: Request) {
 
     if (action === "withdraw") {
       const { wallet, feeTxHash, feeNetwork } = data || {};
+      if (!wallet || !String(wallet).trim() || String(wallet).startsWith("0x000000000000")) {
+        return NextResponse.json({ ok: false, error: "Please connect your TON or EVM wallet before withdrawing." }, { status: 400 });
+      }
       const result = await supabaseDB.requestWithdrawal(
         targetUserId,
-        wallet || "0x0000000000000000000000000000000000000000",
+        String(wallet).trim(),
         undefined,
         feeTxHash || null,
         feeNetwork || null

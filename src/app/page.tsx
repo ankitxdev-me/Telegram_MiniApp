@@ -82,6 +82,7 @@ export default function CountryWalletApp() {
     handleNativeShare,
     handleRequestWithdraw,
     handleConfirmWithdraw,
+    submitDirectWithdraw,
     saveWalletToBackend,
     createNftOrder,
     confirmNftOrder,
@@ -239,6 +240,8 @@ export default function CountryWalletApp() {
               withdrawals={withdrawals}
               onOpenWithdrawalsModal={() => setIsWithdrawalsModalOpen(true)}
               onRequestWithdraw={handleRequestWithdraw}
+              onSubmitDirectWithdraw={submitDirectWithdraw}
+              onSaveWallet={saveWalletToBackend}
               showToast={showToast}
             />
           </div>
@@ -251,7 +254,6 @@ export default function CountryWalletApp() {
           >
             <NFTSection
               user={user}
-              settings={settings}
               nfts={nfts}
               userNfts={userNfts}
               nftOwners={nftOwners}
@@ -259,6 +261,9 @@ export default function CountryWalletApp() {
               onSaveWallet={saveWalletToBackend}
               onCreateOrder={createNftOrder}
               onConfirmOrder={confirmNftOrder}
+              onShowAlert={(title, message, icon) =>
+                setAlertModal({ isOpen: true, title, message, icon: icon || "⚠️" })
+              }
               showToast={showToast}
             />
           </div>

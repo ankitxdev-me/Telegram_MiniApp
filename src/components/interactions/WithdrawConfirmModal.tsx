@@ -33,7 +33,7 @@ export function WithdrawConfirmModal({
           Confirm Withdrawal
         </div>
         <div className="text-[13.5px] text-[var(--muted)] text-center font-semibold mb-4">
-          USDT • BEP20 • Trust Wallet
+          Verified Connected Wallet Payout
         </div>
 
         <div className="space-y-0 text-[13.5px] font-semibold text-[var(--muted)] mb-5">

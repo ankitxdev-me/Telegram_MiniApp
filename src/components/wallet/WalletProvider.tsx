@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { TonConnectUIProvider, useTonConnectUI, useTonAddress } from "@tonconnect/ui-react";
 
 interface WalletContextValue {
@@ -12,15 +12,18 @@ interface WalletContextValue {
   disconnectTon: () => Promise<void>;
   sendTonPayment: (toAddress: string, amountTon: number) => Promise<{ txHash: string; address: string }>;
   connectEvm: () => Promise<string | null>;
-  disconnectEvm: () => void;
+  disconnectEvm: () => Promise<void>;
   sendEvmUsdtPayment: (toAddress: string, amountUsd: number) => Promise<{ txHash: string; address: string }>;
   hasInjectedEvm: boolean;
+  hasWalletConnect: boolean;
 }
 
 const WalletContext = createContext<WalletContextValue | null>(null);
 
-const BSC_CHAIN_ID = "0x38";
+const BSC_CHAIN_ID_NUM = 56;
+const BSC_CHAIN_ID_HEX = "0x38";
 const BSC_USDT_CONTRACT = "0x55d398326f99059fF775485246999027B3197955";
+const WC_PROJECT_ID = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "";
 
 function encodeErc20Transfer(to: string, amountWeiHex: string): string {
   const cleanTo = to.toLowerCase().replace(/^0x/, "").padStart(64, "0");
@@ -33,6 +36,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   const userFriendlyTonAddress = useTonAddress();
   const [evmAddress, setEvmAddress] = useState<string | null>(null);
   const [hasInjectedEvm, setHasInjectedEvm] = useState(false);
+  const wcProviderRef = useRef<any>(null);
 
   useEffect(() => {
     const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
@@ -90,44 +94,95 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     [tonConnectUI, userFriendlyTonAddress]
   );
 
-  const connectEvm = useCallback(async (): Promise<string | null> => {
-    const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
-    if (!eth) {
-      return null;
+  const getActiveEvmProvider = useCallback(() => {
+    if (wcProviderRef.current && wcProviderRef.current.connected) {
+      return wcProviderRef.current;
     }
-    const accounts: string[] = await eth.request({ method: "eth_requestAccounts" });
-    const addr = accounts?.[0] || null;
-    setEvmAddress(addr);
-    try {
-      await eth.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: BSC_CHAIN_ID }],
-      });
-    } catch {}
-    return addr;
+    if (typeof window !== "undefined" && (window as any).ethereum) {
+      return (window as any).ethereum;
+    }
+    return null;
   }, []);
 
-  const disconnectEvm = useCallback(() => {
+  const connectEvm = useCallback(async (): Promise<string | null> => {
+    // 1. Prefer injected provider if available (Trust Wallet / MetaMask in-app browser or extension)
+    const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
+    if (eth) {
+      const accounts: string[] = await eth.request({ method: "eth_requestAccounts" });
+      const addr = accounts?.[0] || null;
+      setEvmAddress(addr);
+      try {
+        await eth.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: BSC_CHAIN_ID_HEX }],
+        });
+      } catch {}
+      return addr;
+    }
+
+    // 2. Otherwise use WalletConnect v2 (if NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is configured)
+    if (WC_PROJECT_ID) {
+      const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
+      const provider = await EthereumProvider.init({
+        projectId: WC_PROJECT_ID,
+        chains: [BSC_CHAIN_ID_NUM],
+        optionalChains: [1, BSC_CHAIN_ID_NUM],
+        showQrModal: true,
+        metadata: {
+          name: "Christmas Wallet",
+          description: "Christmas Wallet Rewards & NFTs",
+          url: typeof window !== "undefined" ? window.location.origin : "https://christmas-wallet.onrender.com",
+          icons: [typeof window !== "undefined" ? `${window.location.origin}/assets/usdt_coin.png` : ""],
+        },
+      });
+      await provider.connect();
+      wcProviderRef.current = provider;
+      const accounts: string[] = provider.accounts || [];
+      const addr = accounts[0] || null;
+      setEvmAddress(addr);
+      provider.on("accountsChanged", (accs: string[]) => {
+        setEvmAddress(accs?.[0] || null);
+      });
+      provider.on("disconnect", () => {
+        wcProviderRef.current = null;
+        setEvmAddress(null);
+      });
+      return addr;
+    }
+
+    return null;
+  }, []);
+
+  const disconnectEvm = useCallback(async () => {
+    if (wcProviderRef.current) {
+      try {
+        await wcProviderRef.current.disconnect();
+      } catch {}
+      wcProviderRef.current = null;
+    }
     setEvmAddress(null);
   }, []);
 
   const sendEvmUsdtPayment = useCallback(
     async (toAddress: string, amountUsd: number) => {
-      const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
-      if (!eth) {
-        throw new Error("No EVM wallet detected in Telegram WebView. Please use TON Connect or open in Trust Wallet / MetaMask browser.");
-      }
+      let provider = getActiveEvmProvider();
       let from = evmAddress;
-      if (!from) {
+      if (!provider || !from) {
         from = await connectEvm();
+        provider = getActiveEvmProvider();
       }
-      if (!from) {
-        throw new Error("Wallet connection was cancelled.");
+      if (!provider || !from) {
+        throw new Error(
+          WC_PROJECT_ID
+            ? "WalletConnect connection was cancelled."
+            : "Please use TON Connect inside Telegram, or open in Trust Wallet / MetaMask browser."
+        );
       }
+
       try {
-        await eth.request({
+        await provider.request({
           method: "wallet_switchEthereumChain",
-          params: [{ chainId: BSC_CHAIN_ID }],
+          params: [{ chainId: BSC_CHAIN_ID_HEX }],
         });
       } catch {}
 
@@ -135,7 +190,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       const weiBigInt = BigInt(Math.round(amountUsd * 100)) * BigInt("10000000000000000");
       const data = encodeErc20Transfer(toAddress.trim(), weiBigInt.toString(16));
 
-      const txHash: string = await eth.request({
+      const txHash: string = await provider.request({
         method: "eth_sendTransaction",
         params: [
           {
@@ -149,7 +204,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
 
       return { txHash, address: from };
     },
-    [evmAddress, connectEvm]
+    [evmAddress, connectEvm, getActiveEvmProvider]
   );
 
   return (
@@ -166,6 +221,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         disconnectEvm,
         sendEvmUsdtPayment,
         hasInjectedEvm,
+        hasWalletConnect: Boolean(WC_PROJECT_ID),
       }}
     >
       {children}

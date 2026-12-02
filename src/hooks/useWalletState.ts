@@ -1272,8 +1272,8 @@ export function useWalletState() {
             setAlertModal({
               isOpen: true,
               icon: "⏳",
-              title: "Withdrawal processing",
-              message: `${fmtU(receiveAmount)} USDT is on its way to your Trust Wallet. You'll receive a Telegram notification when sent.`,
+              title: "Withdrawal Submitted",
+              message: `${fmtU(receiveAmount)} USDT payout request has been sent to Admin for verification and manual payout to your connected wallet.`,
             });
           } else {
             setWithdrawReview((prev) => ({ ...prev, isOpen: false, loading: false }));
@@ -1286,6 +1286,50 @@ export function useWalletState() {
         });
     }, 500);
   }, [withdrawReview, settings.min_withdraw, user, withdrawals, transactions, sessionToken, savePersistentData, triggerConfetti, showToast]);
+
+  const submitDirectWithdraw = useCallback(
+    async (address: string, amount: number, fee: number, feeTxHash: string, feeNetwork: string) => {
+      const receiveAmt = fee > 0 ? amount : Math.max(0, Number((amount - fee).toFixed(2)));
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "withdraw",
+          userId: user.id,
+          telegramId: user.telegram_id,
+          sessionToken,
+          data: { wallet: address, feeTxHash, feeNetwork },
+        }),
+      }).then((r) => r.json());
+
+      if (!res.ok) {
+        throw new Error(res.error || "Withdrawal failed");
+      }
+
+      const updatedUser = res.user || { ...user, balance_usdt: 0 };
+      const updatedWd = res.withdrawals || withdrawals;
+      const updatedTx = res.transactions || transactions;
+
+      setUser(updatedUser);
+      setWithdrawals(updatedWd);
+      setTransactions(updatedTx);
+
+      savePersistentData({
+        user: updatedUser,
+        withdrawals: updatedWd,
+        transactions: updatedTx,
+      });
+
+      triggerConfetti();
+      setAlertModal({
+        isOpen: true,
+        icon: "✅",
+        title: "Fee Paid & Withdrawal Submitted",
+        message: `Your $${fmtU(fee)} verification fee was confirmed and your ${fmtU(receiveAmt)} USDT withdrawal request has been submitted to Admin!`,
+      });
+    },
+    [user, withdrawals, transactions, sessionToken, savePersistentData, triggerConfetti]
+  );
 
   // 8. Wallet Connect & NFT Program Operations
   const saveWalletToBackend = useCallback(
@@ -1410,6 +1454,7 @@ export function useWalletState() {
     handleNativeShare,
     handleRequestWithdraw,
     handleConfirmWithdraw,
+    submitDirectWithdraw,
     saveWalletToBackend,
     createNftOrder,
     confirmNftOrder,
