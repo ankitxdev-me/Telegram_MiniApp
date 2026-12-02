@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { sqliteDB, isAdminTelegramId, isMasterAdmin, verifyTelegramAuth } from "@/lib/sqlite";
-import { syncSystemSettingsToSupabase } from "@/lib/supabaseSync";
+import { supabaseDB, isAdminTelegramId, isMasterAdmin, verifyTelegramAuth } from "@/lib/supabaseDb";
 import { verifyBotIsChannelAdmin } from "@/lib/telegram";
-import https from "https";
 
 export const dynamic = "force-dynamic";
 
@@ -16,35 +14,31 @@ function isValidMasterCode(code?: string | null): boolean {
   return clean === MASTER_ADMIN_CODE;
 }
 
-function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): { ok: boolean; adminId?: string; requiresMasterCode?: boolean; error?: string } {
+async function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): Promise<{ ok: boolean; adminId?: string; requiresMasterCode?: boolean; error?: string }> {
   const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("cf-connecting-ip") || "unknown";
 
-  // Check if request carries valid Master Admin Code (Header, Body, or Query)
   const providedAdminKey = req.headers.get("x-admin-key") || body?.adminKey || body?.adminCode || searchParams?.get("adminKey") || searchParams?.get("adminCode");
   const hasMasterCode = isValidMasterCode(providedAdminKey);
 
-  // 1. Direct Master Admin Code verification
   if (hasMasterCode) {
     console.log(`[ADMIN ACCESS] Master Admin Code verified from IP: ${clientIp}`);
     return { ok: true, adminId: "master_code" };
   }
 
-  // 2. Session token verification (must belong to an active, verified admin in database)
   let tgId: string | null = null;
   const sessionToken = req.headers.get("x-session-token") || searchParams?.get("token") || body?.sessionToken;
   if (sessionToken) {
-    const user = sqliteDB.getUserBySession(sessionToken);
-    if (user && isAdminTelegramId(user.telegram_id)) {
+    const user = await supabaseDB.getUserBySession(sessionToken);
+    if (user && (await isAdminTelegramId(user.telegram_id))) {
       tgId = String(user.telegram_id);
     }
   }
 
-  // 3. Telegram cryptographic HMAC-SHA256 signature verification
   if (!tgId) {
     const initData = req.headers.get("x-telegram-init-data") || body?.initData;
     if (initData && BOT_TOKEN) {
       const authResult = verifyTelegramAuth(initData, BOT_TOKEN);
-      if (authResult.isValid && authResult.user && isAdminTelegramId(String(authResult.user.id))) {
+      if (authResult.isValid && authResult.user && (await isAdminTelegramId(String(authResult.user.id)))) {
         tgId = String(authResult.user.id);
       }
     }
@@ -72,7 +66,7 @@ function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): 
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
-    const verification = verifyAdmin(req, null, searchParams);
+    const verification = await verifyAdmin(req, null, searchParams);
 
     if (!verification.ok) {
       return NextResponse.json(
@@ -84,50 +78,50 @@ export async function GET(req: Request) {
     const tab = searchParams.get("tab") || "stats";
 
     if (tab === "stats") {
-      const stats = sqliteDB.getAdminStats();
+      const stats = await supabaseDB.getAdminStats();
       return NextResponse.json({ ok: true, stats });
     }
 
     if (tab === "settings" || tab === "system_settings") {
-      const settings = sqliteDB.getSystemSettings();
+      const settings = await supabaseDB.getSystemSettings();
       return NextResponse.json({ ok: true, settings });
     }
 
     if (tab === "streak" || tab === "streak_config") {
-      const config = sqliteDB.getStreakConfig();
+      const config = await supabaseDB.getStreakConfig();
       return NextResponse.json({ ok: true, config });
     }
 
     if (tab === "tasks") {
-      const tasks = sqliteDB.adminGetAllTasks();
+      const tasks = await supabaseDB.adminGetAllTasks();
       return NextResponse.json({ ok: true, tasks });
     }
 
     if (tab === "withdrawals") {
       const status = searchParams.get("status") || "all";
-      const withdrawals = sqliteDB.adminGetAllWithdrawals(status);
+      const withdrawals = await supabaseDB.adminGetAllWithdrawals(status);
       return NextResponse.json({ ok: true, withdrawals });
     }
 
     if (tab === "users") {
       const search = searchParams.get("search") || "";
-      const users = sqliteDB.adminGetAllUsers(search);
+      const users = await supabaseDB.adminGetAllUsers(search);
       return NextResponse.json({ ok: true, users });
     }
 
     if (tab === "admins") {
-      const admins = sqliteDB.adminGetAllAdmins();
-      return NextResponse.json({ ok: true, admins, masterAdmins: sqliteDB.getMasterAdminIds() });
+      const admins = await supabaseDB.adminGetAllAdmins();
+      return NextResponse.json({ ok: true, admins, masterAdmins: supabaseDB.getMasterAdminIds() });
     }
 
     if (tab === "nfts") {
-      const nfts = sqliteDB.getNfts(true);
-      const orders = sqliteDB.getAllNftOrders();
+      const nfts = await supabaseDB.getNfts(true);
+      const orders = await supabaseDB.getAllNftOrders();
       return NextResponse.json({ ok: true, nfts, orders });
     }
 
     if (tab === "broadcast") {
-      const userIds = sqliteDB.getAllTelegramIds();
+      const userIds = await supabaseDB.getAllTelegramIds();
       return NextResponse.json({
         ok: true,
         totalUsers: userIds.length,
@@ -156,7 +150,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Invalid Master Admin Code. Access denied." }, { status: 401 });
     }
 
-    const verification = verifyAdmin(req, body);
+    const verification = await verifyAdmin(req, body);
 
     if (!verification.ok) {
       return NextResponse.json(
@@ -189,7 +183,7 @@ export async function POST(req: Request) {
           return NextResponse.json({ ok: false, error: check.error }, { status: 400 });
         }
       }
-      const newTask = sqliteDB.adminCreateTask(task);
+      const newTask = await supabaseDB.adminCreateTask(task);
       return NextResponse.json({ ok: true, task: newTask });
     }
 
@@ -205,13 +199,13 @@ export async function POST(req: Request) {
           return NextResponse.json({ ok: false, error: check.error }, { status: 400 });
         }
       }
-      const updated = sqliteDB.adminUpdateTask(Number(body.id), task);
+      const updated = await supabaseDB.adminUpdateTask(Number(body.id), task);
       return NextResponse.json({ ok: true, task: updated });
     }
 
     if (action === "toggle_task") {
       try {
-        const updated = sqliteDB.adminToggleTaskActive(Number(body.id), body.is_active !== undefined ? Number(body.is_active) : 1);
+        const updated = await supabaseDB.adminToggleTaskActive(Number(body.id), body.is_active !== undefined ? Number(body.is_active) : 1);
         return NextResponse.json({ ok: true, task: updated });
       } catch (err: any) {
         return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
@@ -220,7 +214,7 @@ export async function POST(req: Request) {
 
     if (action === "delete_task") {
       try {
-        sqliteDB.adminDeleteTask(Number(body.id));
+        await supabaseDB.adminDeleteTask(Number(body.id));
         return NextResponse.json({ ok: true, message: "Task deleted successfully" });
       } catch (err: any) {
         return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
@@ -233,13 +227,13 @@ export async function POST(req: Request) {
       const day7RewardUsdt = Math.max(0, Number(body.day7_reward_usdt) || 2.00);
       const rewardPoints = Math.max(0, parseInt(String(body.reward_points)) || 5);
 
-      const updated = sqliteDB.updateStreakConfig(dailyRewardUsdt, day7RewardUsdt, rewardPoints);
+      const updated = await supabaseDB.updateStreakConfig(dailyRewardUsdt, day7RewardUsdt, rewardPoints);
       return NextResponse.json({ ok: true, config: updated, message: "Streak settings updated successfully" });
     }
 
     // 2.5 System Settings Operation (Welcome bonus, referral reward, min withdrawal, prize pool, withdrawal toggle, wallets)
     if (action === "update_settings" || action === "update_system_settings") {
-      const updated = sqliteDB.updateSystemSettings({
+      const updated = await supabaseDB.updateSystemSettings({
         welcome_bonus_usdt: body.welcome_bonus_usdt !== undefined ? Number(body.welcome_bonus_usdt) : undefined,
         referral_reward_usdt: body.referral_reward_usdt !== undefined ? Number(body.referral_reward_usdt) : undefined,
         min_withdraw: body.min_withdraw !== undefined ? Number(body.min_withdraw) : (body.min_withdraw_usdt !== undefined ? Number(body.min_withdraw_usdt) : undefined),
@@ -250,7 +244,6 @@ export async function POST(req: Request) {
         admin_evm_wallet: body.admin_evm_wallet !== undefined ? String(body.admin_evm_wallet) : undefined,
         ton_price_usd: body.ton_price_usd !== undefined ? Number(body.ton_price_usd) : undefined,
       });
-      syncSystemSettingsToSupabase(updated).catch(() => {});
       return NextResponse.json({ ok: true, settings: updated, message: "System settings updated successfully" });
     }
 
@@ -260,7 +253,7 @@ export async function POST(req: Request) {
       if (!title || !image_url) {
         return NextResponse.json({ ok: false, error: "NFT title and image URL are required" }, { status: 400 });
       }
-      const nft = sqliteDB.createNft({
+      const nft = await supabaseDB.createNft({
         title,
         description,
         image_url,
@@ -277,7 +270,7 @@ export async function POST(req: Request) {
       if (!id) {
         return NextResponse.json({ ok: false, error: "NFT ID is required" }, { status: 400 });
       }
-      const nft = sqliteDB.updateNft(Number(id), {
+      const nft = await supabaseDB.updateNft(Number(id), {
         title,
         description,
         image_url,
@@ -295,13 +288,13 @@ export async function POST(req: Request) {
       if (!id) {
         return NextResponse.json({ ok: false, error: "NFT ID is required" }, { status: 400 });
       }
-      sqliteDB.deleteNft(Number(id));
+      await supabaseDB.deleteNft(Number(id));
       return NextResponse.json({ ok: true, message: "NFT deleted successfully" });
     }
 
     // 3. Withdrawal Operations
     if (action === "withdrawal_action") {
-      const result = sqliteDB.adminUpdateWithdrawal(body.id, body.status, body.tx_hash);
+      const result = await supabaseDB.adminUpdateWithdrawal(body.id, body.status, body.tx_hash);
       return NextResponse.json({ ok: true, result });
     }
 
@@ -310,7 +303,7 @@ export async function POST(req: Request) {
       if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can adjust balances" }, { status: 403 });
       }
-      const result = sqliteDB.adminAdjustUserBalance(Number(body.user_id), Number(body.amount), body.reason);
+      const result = await supabaseDB.adminAdjustUserBalance(Number(body.user_id), Number(body.amount), body.reason);
       return NextResponse.json({ ok: true, user: result });
     }
 
@@ -326,7 +319,7 @@ export async function POST(req: Request) {
       }
 
       const photoUrl = body.photoUrl?.trim() || "";
-      const userIds = sqliteDB.getAllTelegramIds();
+      const userIds = await supabaseDB.getAllTelegramIds();
       let sentCount = 0;
       let failCount = 0;
 
@@ -401,7 +394,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Telegram ID is required" }, { status: 400 });
       }
       try {
-        const admin = sqliteDB.adminAddAdmin({
+        const admin = await supabaseDB.adminAddAdmin({
           telegramId: targetTelegramId,
           role: role || "admin",
           displayName,
@@ -422,7 +415,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Admin ID and role are required" }, { status: 400 });
       }
       try {
-        const updated = sqliteDB.adminUpdateAdminRole(Number(id), role);
+        const updated = await supabaseDB.adminUpdateAdminRole(Number(id), role);
         return NextResponse.json({ ok: true, admin: updated, message: "Admin role updated successfully" });
       } catch (err: any) {
         return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
@@ -438,7 +431,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Admin ID is required" }, { status: 400 });
       }
       try {
-        const result = sqliteDB.adminDeleteAdmin(Number(id));
+        const result = await supabaseDB.adminDeleteAdmin(Number(id));
         return NextResponse.json({ ok: true, result, message: "Admin removed successfully" });
       } catch (err: any) {
         return NextResponse.json({ ok: false, error: err.message }, { status: 400 });

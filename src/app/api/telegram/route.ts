@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import dns from "node:dns";
-import { sqliteDB, isAdminTelegramId, ensureHydrated } from "@/lib/sqlite";
-import { syncUserToSupabase } from "@/lib/supabaseSync";
+import { supabaseDB, isAdminTelegramId } from "@/lib/supabaseDb";
 
 try {
   dns.setDefaultResultOrder("ipv4first");
@@ -101,7 +100,6 @@ export async function GET(req: Request) {
 // POST /api/telegram: Incoming Telegram webhook events
 export async function POST(req: Request) {
   try {
-    await ensureHydrated();
     const update = await req.json();
 
     if (!update || !update.message) {
@@ -124,7 +122,7 @@ export async function POST(req: Request) {
     // Broadcast Command (Admin Only) - supports /broadcast, /bc, /b with text, photo with caption, or replying to photo/text
     const isBroadcastCmd = /^\/(broadcast|bc|b)(\s+.*|$)/i.test(text);
     if (isBroadcastCmd) {
-      if (!isAdminTelegramId(from.id)) {
+      if (!(await isAdminTelegramId(from.id))) {
         await callTelegram("sendMessage", {
           chat_id: chatId,
           text: "⛔ <b>Unauthorized:</b> You do not have administrator permissions to broadcast.",
@@ -171,7 +169,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true });
       }
 
-      const userIds = sqliteDB.getAllTelegramIds();
+      const userIds = await supabaseDB.getAllTelegramIds();
 
       await callTelegram("sendMessage", {
         chat_id: chatId,
@@ -236,20 +234,15 @@ export async function POST(req: Request) {
       const parts = text.split(" ");
       const ref = parts.length > 1 && parts[1].startsWith("ref_") ? parts[1].replace("ref_", "") : (parts[1] || null);
 
-      // Authenticate or register in SQLite database (with cloud restore & ledger verification)
-      const { user } = await sqliteDB.authenticateOrRegister(String(from.id), {
+      const { user } = await supabaseDB.authenticateOrRegister(String(from.id), {
         username: from.username,
         first_name: from.first_name,
         last_name: from.last_name,
         ref: ref || undefined,
       });
 
-      if (user) {
-        syncUserToSupabase(user).catch(() => {});
-      }
-
-      const refStats = sqliteDB.getReferralStats(user.id);
-      const sysSettings = sqliteDB.getSystemSettings();
+      const refStats = await supabaseDB.getReferralStats(user.id);
+      const sysSettings = await supabaseDB.getSystemSettings();
       const welcomeBonus = (Number(sysSettings.welcome_bonus_usdt) || 2.0).toFixed(2);
       const prizePool = Number(sysSettings.prize_pool_usdt || 50000).toLocaleString();
       const minWithdraw = (Number(sysSettings.min_withdraw) || 15.0).toFixed(2);

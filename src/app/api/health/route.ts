@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import dns from "node:dns";
-import { getSupabasePool } from "@/lib/supabaseSync";
+import { getSupabasePool } from "@/lib/supabaseDb";
 
 try {
   dns.setDefaultResultOrder("ipv4first");
