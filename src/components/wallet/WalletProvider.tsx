@@ -248,14 +248,17 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function WalletProvider({ children }: { children: React.ReactNode }) {
-  const [manifestUrl, setManifestUrl] = useState<string>("/tonconnect-manifest.json");
+const FALLBACK_APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://christmas-wallet.onrender.com").replace(/\/$/, "");
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setManifestUrl(`${window.location.origin}/tonconnect-manifest.json`);
-    }
-  }, []);
+function resolveManifestUrl(): string {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return `${window.location.origin}/tonconnect-manifest.json`;
+  }
+  return `${FALLBACK_APP_URL}/tonconnect-manifest.json`;
+}
+
+export function WalletProvider({ children }: { children: React.ReactNode }) {
+  const [manifestUrl] = useState<string>(() => resolveManifestUrl());
 
   return (
     <TonConnectUIProvider
