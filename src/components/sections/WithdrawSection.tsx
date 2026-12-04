@@ -58,14 +58,13 @@ export function WithdrawSection({
     tonConnected,
     evmAddress,
     evmConnected,
-    connectTon,
+    connectTelegramWallet,
+    connectTonkeeper,
     disconnectTon,
     sendTonPayment,
     connectEvm,
     disconnectEvm,
     sendEvmUsdtPayment,
-    hasInjectedEvm,
-    hasWalletConnect,
   } = useAppWallet();
 
   // Persist connected wallet addresses linked to Telegram ID
@@ -121,12 +120,7 @@ export function WithdrawSection({
         setSelectedNetwork("bsc");
         showToast?.("EVM Wallet connected!", "ok");
       } else {
-        showToast?.(
-          hasInjectedEvm || hasWalletConnect
-            ? "Wallet connection cancelled"
-            : "Use TON Wallet inside Telegram, or open in Trust Wallet / MetaMask browser.",
-          "err"
-        );
+        showToast?.("Wallet connection cancelled", "err");
       }
     } catch (err: any) {
       showToast?.(err?.message || "Could not connect EVM wallet", "err");
@@ -372,9 +366,13 @@ export function WithdrawSection({
       <ConnectWalletModal
         isOpen={isWalletModalOpen}
         onClose={() => setIsWalletModalOpen(false)}
-        onSelectTon={() => {
+        onSelectTelegramWallet={() => {
           setSelectedNetwork("ton");
-          connectTon();
+          connectTelegramWallet();
+        }}
+        onSelectTonkeeper={() => {
+          setSelectedNetwork("ton");
+          connectTonkeeper();
         }}
         onSelectWalletConnect={() => {
           handleConnectEvmClick();

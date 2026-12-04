@@ -9,6 +9,8 @@ interface WalletContextValue {
   evmAddress: string | null;
   evmConnected: boolean;
   connectTon: () => Promise<void>;
+  connectTelegramWallet: () => Promise<void>;
+  connectTonkeeper: () => Promise<void>;
   disconnectTon: () => Promise<void>;
   sendTonPayment: (toAddress: string, amountTon: number) => Promise<{ txHash: string; address: string }>;
   connectEvm: () => Promise<string | null>;
@@ -24,6 +26,7 @@ const BSC_CHAIN_ID_NUM = 56;
 const BSC_CHAIN_ID_HEX = "0x38";
 const BSC_USDT_CONTRACT = "0x55d398326f99059fF775485246999027B3197955";
 const WC_PROJECT_ID = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "";
+const TWA_RETURN_URL = (process.env.NEXT_PUBLIC_BOT_APP_URL || "https://t.me/ChristmasWalletBot") as `${string}://${string}`;
 
 function encodeErc20Transfer(to: string, amountWeiHex: string): string {
   const cleanTo = to.toLowerCase().replace(/^0x/, "").padStart(64, "0");
@@ -63,6 +66,22 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     await tonConnectUI.openModal();
   }, [tonConnectUI]);
 
+  const connectTelegramWallet = useCallback(async () => {
+    try {
+      await tonConnectUI.openSingleWalletModal("telegram-wallet");
+    } catch {
+      await tonConnectUI.openModal();
+    }
+  }, [tonConnectUI]);
+
+  const connectTonkeeper = useCallback(async () => {
+    try {
+      await tonConnectUI.openSingleWalletModal("tonkeeper");
+    } catch {
+      await tonConnectUI.openModal();
+    }
+  }, [tonConnectUI]);
+
   const disconnectTon = useCallback(async () => {
     await tonConnectUI.disconnect();
   }, [tonConnectUI]);
@@ -70,7 +89,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   const sendTonPayment = useCallback(
     async (toAddress: string, amountTon: number) => {
       if (!userFriendlyTonAddress) {
-        await tonConnectUI.openModal();
+        await connectTelegramWallet();
         throw new Error("Please connect your TON wallet first, then tap Pay again.");
       }
       if (!toAddress || !toAddress.trim()) {
@@ -91,7 +110,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         address: userFriendlyTonAddress,
       };
     },
-    [tonConnectUI, userFriendlyTonAddress]
+    [tonConnectUI, userFriendlyTonAddress, connectTelegramWallet]
   );
 
   const getActiveEvmProvider = useCallback(() => {
@@ -105,7 +124,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const connectEvm = useCallback(async (): Promise<string | null> => {
-    // 1. Prefer injected provider if available (Trust Wallet / MetaMask in-app browser or extension)
+    // 1. Prefer injected provider if available
     const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
     if (eth) {
       const accounts: string[] = await eth.request({ method: "eth_requestAccounts" });
@@ -120,37 +139,39 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       return addr;
     }
 
-    // 2. Otherwise use WalletConnect v2 (if NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is configured)
-    if (WC_PROJECT_ID) {
-      const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
-      const provider = await EthereumProvider.init({
-        projectId: WC_PROJECT_ID,
-        chains: [BSC_CHAIN_ID_NUM],
-        optionalChains: [1, BSC_CHAIN_ID_NUM],
-        showQrModal: true,
-        metadata: {
-          name: "Christmas Wallet",
-          description: "Christmas Wallet Rewards & NFTs",
-          url: typeof window !== "undefined" ? window.location.origin : "https://christmas-wallet.onrender.com",
-          icons: [typeof window !== "undefined" ? `${window.location.origin}/assets/usdt_coin.png` : ""],
-        },
-      });
-      await provider.connect();
-      wcProviderRef.current = provider;
-      const accounts: string[] = provider.accounts || [];
-      const addr = accounts[0] || null;
-      setEvmAddress(addr);
-      provider.on("accountsChanged", (accs: string[]) => {
-        setEvmAddress(accs?.[0] || null);
-      });
-      provider.on("disconnect", () => {
-        wcProviderRef.current = null;
-        setEvmAddress(null);
-      });
-      return addr;
+    // 2. Use WalletConnect v2 (requires NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID from cloud.reown.com)
+    if (!WC_PROJECT_ID) {
+      throw new Error(
+        "WalletConnect Project ID (NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID) is not configured yet. Please use Telegram Wallet or Tonkeeper."
+      );
     }
 
-    return null;
+    const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
+    const provider = await EthereumProvider.init({
+      projectId: WC_PROJECT_ID,
+      chains: [BSC_CHAIN_ID_NUM],
+      optionalChains: [1, BSC_CHAIN_ID_NUM],
+      showQrModal: true,
+      metadata: {
+        name: "Christmas Wallet",
+        description: "Christmas Wallet Rewards & NFTs",
+        url: typeof window !== "undefined" ? window.location.origin : "https://christmas-wallet.onrender.com",
+        icons: [typeof window !== "undefined" ? `${window.location.origin}/assets/usdt_coin.png` : ""],
+      },
+    });
+    await provider.connect();
+    wcProviderRef.current = provider;
+    const accounts: string[] = provider.accounts || [];
+    const addr = accounts[0] || null;
+    setEvmAddress(addr);
+    provider.on("accountsChanged", (accs: string[]) => {
+      setEvmAddress(accs?.[0] || null);
+    });
+    provider.on("disconnect", () => {
+      wcProviderRef.current = null;
+      setEvmAddress(null);
+    });
+    return addr;
   }, []);
 
   const disconnectEvm = useCallback(async () => {
@@ -172,11 +193,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         provider = getActiveEvmProvider();
       }
       if (!provider || !from) {
-        throw new Error(
-          WC_PROJECT_ID
-            ? "WalletConnect connection was cancelled."
-            : "Please use TON Connect inside Telegram, or open in Trust Wallet / MetaMask browser."
-        );
+        throw new Error("WalletConnect connection was cancelled.");
       }
 
       try {
@@ -215,6 +232,8 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         evmAddress,
         evmConnected: Boolean(evmAddress),
         connectTon,
+        connectTelegramWallet,
+        connectTonkeeper,
         disconnectTon,
         sendTonPayment,
         connectEvm,
@@ -239,7 +258,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <TonConnectUIProvider manifestUrl={manifestUrl}>
+    <TonConnectUIProvider
+      manifestUrl={manifestUrl}
+      actionsConfiguration={{ twaReturnUrl: TWA_RETURN_URL }}
+    >
       <InnerWalletProvider>{children}</InnerWalletProvider>
     </TonConnectUIProvider>
   );

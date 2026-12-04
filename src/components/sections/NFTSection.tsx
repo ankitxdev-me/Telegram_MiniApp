@@ -58,14 +58,13 @@ export function NFTSection({
     tonConnected,
     evmAddress,
     evmConnected,
-    connectTon,
+    connectTelegramWallet,
+    connectTonkeeper,
     disconnectTon,
     sendTonPayment,
     connectEvm,
     disconnectEvm,
     sendEvmUsdtPayment,
-    hasInjectedEvm,
-    hasWalletConnect,
   } = useAppWallet();
 
   // Sync connected wallet addresses to backend linked to Telegram ID
@@ -100,12 +99,7 @@ export function NFTSection({
         setPayMethod("bsc");
         showToast("WalletConnect (BSC) connected!", "ok");
       } else {
-        showToast(
-          hasInjectedEvm || hasWalletConnect
-            ? "Wallet connection cancelled"
-            : "Use TON Wallet inside Telegram, or open in Trust Wallet / MetaMask browser.",
-          "err"
-        );
+        showToast("Wallet connection cancelled", "err");
       }
     } catch (err: any) {
       showToast(err?.message || "Could not connect wallet", "err");
@@ -503,9 +497,13 @@ export function NFTSection({
       <ConnectWalletModal
         isOpen={isWalletModalOpen}
         onClose={() => setIsWalletModalOpen(false)}
-        onSelectTon={() => {
+        onSelectTelegramWallet={() => {
           setPayMethod("ton");
-          connectTon();
+          connectTelegramWallet();
+        }}
+        onSelectTonkeeper={() => {
+          setPayMethod("ton");
+          connectTonkeeper();
         }}
         onSelectWalletConnect={() => {
           handleConnectEvmClick();
