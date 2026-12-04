@@ -87,6 +87,9 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
 
   // Balance Adjustment State
   const [adjustModal, setAdjustModal] = useState<{ user: any; amount: string; reason: string } | null>(null);
+  const [userDetailsModal, setUserDetailsModal] = useState<any | null>(null);
+  const [isLoadingUserDetails, setIsLoadingUserDetails] = useState(false);
+  const [userDetailsTab, setUserDetailsTab] = useState<"transactions" | "referrals" | "tasks" | "withdrawals" | "nfts">("transactions");
 
   // Approve Withdrawal Modal State
   const [approveModal, setApproveModal] = useState<{ withdrawal: any; txHash: string } | null>(null);
@@ -650,6 +653,23 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
       fetchData();
     } catch (err: any) {
       showToast(err.message, "error");
+    }
+  };
+
+  const handleInspectUser = async (userId: number) => {
+    setIsLoadingUserDetails(true);
+    setUserDetailsTab("transactions");
+    try {
+      const res = await fetch(`/api/admin?tab=user_details&userId=${userId}&token=${sessionToken || ""}`, {
+        headers: getHeaders(),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to load user details");
+      setUserDetailsModal(data.details);
+    } catch (err: any) {
+      showToast(err.message, "error");
+    } finally {
+      setIsLoadingUserDetails(false);
     }
   };
 
@@ -2209,10 +2229,16 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
             {/* Users List */}
             <div className="space-y-2.5">
               {usersList.map((u) => (
-                <div key={u.id} className="p-3.5 rounded-2xl bg-[#21100F] border border-[#51201B] flex items-center justify-between gap-3">
-                  <div>
+                <div
+                  key={u.id}
+                  className="p-3.5 rounded-2xl bg-[#21100F] border border-[#51201B] hover:border-[#71302A] flex items-center justify-between gap-3 transition-all"
+                >
+                  <div
+                    onClick={() => handleInspectUser(u.id)}
+                    className="flex-1 min-w-0 cursor-pointer"
+                  >
                     <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
-                      <span>{u.first_name || "User"} {u.last_name || ""}</span>
+                      <span className="truncate">{u.first_name || "User"} {u.last_name || ""}</span>
                       <span className="text-[10px] text-[#A6B8AE]">(@{u.username})</span>
                     </div>
                     <div className="text-[10.5px] text-[#A6B8AE] mt-0.5">
@@ -2223,20 +2249,222 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                     </div>
                   </div>
 
-                  <div className="text-right">
+                  <div className="text-right flex-shrink-0">
                     <div className="text-sm font-extrabold text-[#00D884]">
                       ${u.balance_usdt?.toFixed(2)} USDT
                     </div>
-                    <button
-                      onClick={() => setAdjustModal({ user: u, amount: "", reason: "" })}
-                      className="mt-1 px-2.5 py-1 rounded-lg bg-[#301714] border border-[#71302A] text-[10.5px] font-bold text-white hover:bg-[#421411]"
-                    >
-                      Adjust Balance
-                    </button>
+                    <div className="flex items-center justify-end gap-1.5 mt-1">
+                      <button
+                        onClick={() => handleInspectUser(u.id)}
+                        className="px-2.5 py-1 rounded-lg bg-[#0098EA]/20 border border-[#0098EA]/40 text-[10.5px] font-bold text-[#5AC8FA] hover:bg-[#0098EA]/30"
+                      >
+                        Activity ›
+                      </button>
+                      <button
+                        onClick={() => setAdjustModal({ user: u, amount: "", reason: "" })}
+                        className="px-2.5 py-1 rounded-lg bg-[#301714] border border-[#71302A] text-[10.5px] font-bold text-white hover:bg-[#421411]"
+                      >
+                        Adjust
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
+
+            {/* User Activity Drill-Down Modal */}
+            {(userDetailsModal || isLoadingUserDetails) && (
+              <div className="fixed inset-0 z-[210] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+                <div className="w-full max-w-lg bg-[#1C0D0C] border border-[#71302A] rounded-2xl p-4 shadow-2xl flex flex-col max-h-[88vh]">
+                  {isLoadingUserDetails && !userDetailsModal ? (
+                    <div className="py-12 text-center text-xs text-[#A6B8AE] font-bold">
+                      Loading user activity...
+                    </div>
+                  ) : userDetailsModal && (
+                    <>
+                      <div className="flex items-center justify-between pb-3 border-b border-[#301714]">
+                        <div className="min-w-0">
+                          <div className="text-sm font-extrabold text-white truncate">
+                            {userDetailsModal.user.first_name} {userDetailsModal.user.last_name}{" "}
+                            <span className="text-xs text-[#A6B8AE]">(@{userDetailsModal.user.username})</span>
+                          </div>
+                          <div className="text-[10.5px] text-[#A6B8AE] font-mono">
+                            TG ID: {userDetailsModal.user.telegram_id} • Balance: ${Number(userDetailsModal.user.balance_usdt).toFixed(2)} USDT
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => setUserDetailsModal(null)}
+                          className="w-7 h-7 rounded-lg bg-[#301714] text-[#A6B8AE] hover:text-white text-xs font-bold"
+                        >
+                          ✕
+                        </button>
+                      </div>
+
+                      {/* Quick Metadata */}
+                      <div className="grid grid-cols-2 gap-2 my-3 text-[10.5px] bg-[#140807] p-2.5 rounded-xl border border-[#301714]">
+                        <div>
+                          <span className="text-[#A6B8AE]">Country:</span>{" "}
+                          <b className="text-white">{userDetailsModal.user.country_name || "None"} ({userDetailsModal.user.country_points} pts)</b>
+                        </div>
+                        <div>
+                          <span className="text-[#A6B8AE]">Streak:</span>{" "}
+                          <b className="text-[#FFC247]">{userDetailsModal.user.streak} days</b>
+                        </div>
+                        <div className="col-span-2 truncate">
+                          <span className="text-[#A6B8AE]">Referred By:</span>{" "}
+                          <b className="text-white">
+                            {userDetailsModal.referrer
+                              ? `${userDetailsModal.referrer.first_name} (@${userDetailsModal.referrer.username || userDetailsModal.referrer.telegram_id})`
+                              : "Direct Join (No Referrer)"}
+                          </b>
+                        </div>
+                        {userDetailsModal.user.ton_wallet && (
+                          <div className="col-span-2 truncate font-mono text-[10px] text-[#5AC8FA]">
+                            TON: {userDetailsModal.user.ton_wallet}
+                          </div>
+                        )}
+                        {userDetailsModal.user.evm_wallet && (
+                          <div className="col-span-2 truncate font-mono text-[10px] text-[#00D884]">
+                            EVM: {userDetailsModal.user.evm_wallet}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Sub-Tabs */}
+                      <div className="flex gap-1 overflow-x-auto no-scrollbar pb-2 mb-2 border-b border-[#301714]">
+                        {[
+                          { id: "transactions", label: `Tx (${userDetailsModal.transactions.length})` },
+                          { id: "referrals", label: `Ref (${userDetailsModal.referrals.length})` },
+                          { id: "tasks", label: `Tasks (${userDetailsModal.tasks.length})` },
+                          { id: "withdrawals", label: `WD (${userDetailsModal.withdrawals.length})` },
+                          { id: "nfts", label: `NFTs (${userDetailsModal.nfts.length})` },
+                        ].map((t) => (
+                          <button
+                            key={t.id}
+                            onClick={() => setUserDetailsTab(t.id as any)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap ${
+                              userDetailsTab === t.id
+                                ? "bg-[#00D884] text-[#041A11]"
+                                : "bg-[#21100F] text-[#A6B8AE]"
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Tab Content */}
+                      <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-[11px]">
+                        {userDetailsTab === "transactions" && (
+                          userDetailsModal.transactions.length === 0 ? (
+                            <div className="text-center py-6 text-[#A6B8AE]">No transactions yet.</div>
+                          ) : (
+                            userDetailsModal.transactions.map((tx: any) => (
+                              <div key={tx.id} className="p-2.5 rounded-xl bg-[#140807] border border-[#301714] flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-bold text-white truncate">{tx.description || tx.type}</div>
+                                  <div className="text-[10px] text-[#A6B8AE]">
+                                    {tx.type} • {new Date(tx.created_at).toLocaleString()}
+                                  </div>
+                                </div>
+                                <div className={`font-black whitespace-nowrap ${tx.amount_usdt >= 0 ? "text-[#00D884]" : "text-[#FF4D55]"}`}>
+                                  {tx.amount_usdt >= 0 ? "+" : ""}{Number(tx.amount_usdt).toFixed(2)} USDT
+                                </div>
+                              </div>
+                            ))
+                          )
+                        )}
+
+                        {userDetailsTab === "referrals" && (
+                          userDetailsModal.referrals.length === 0 ? (
+                            <div className="text-center py-6 text-[#A6B8AE]">No referred users yet.</div>
+                          ) : (
+                            userDetailsModal.referrals.map((r: any) => (
+                              <div key={r.id} className="p-2.5 rounded-xl bg-[#140807] border border-[#301714] flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-bold text-white truncate">
+                                    {r.first_name} (@{r.username || r.telegram_id})
+                                  </div>
+                                  <div className="text-[10px] text-[#A6B8AE] font-mono">
+                                    TG: {r.telegram_id} • Bal: ${Number(r.balance_usdt).toFixed(2)}
+                                  </div>
+                                </div>
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                                  r.referral_reward_paid === 1
+                                    ? "bg-[#063B2A] text-[#00D884]"
+                                    : "bg-[#B87916]/30 text-[#FFC247]"
+                                }`}>
+                                  {r.referral_reward_paid === 1 ? "Reward Paid" : "Pending Channels"}
+                                </span>
+                              </div>
+                            ))
+                          )
+                        )}
+
+                        {userDetailsTab === "tasks" && (
+                          userDetailsModal.tasks.length === 0 ? (
+                            <div className="text-center py-6 text-[#A6B8AE]">No tasks recorded yet.</div>
+                          ) : (
+                            userDetailsModal.tasks.map((t: any) => (
+                              <div key={t.task_id} className="p-2.5 rounded-xl bg-[#140807] border border-[#301714] flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-bold text-white truncate">{t.title}</div>
+                                  <div className="text-[10px] text-[#A6B8AE]">
+                                    Mode: {t.mode} • Ads: {t.ads_done} • +{t.reward_usdt} USDT
+                                  </div>
+                                </div>
+                                <span className="px-2 py-0.5 rounded bg-[#063B2A] text-[#00D884] text-[10px] font-extrabold uppercase">
+                                  {t.state}
+                                </span>
+                              </div>
+                            ))
+                          )
+                        )}
+
+                        {userDetailsTab === "withdrawals" && (
+                          userDetailsModal.withdrawals.length === 0 ? (
+                            <div className="text-center py-6 text-[#A6B8AE]">No withdrawals yet.</div>
+                          ) : (
+                            userDetailsModal.withdrawals.map((w: any) => (
+                              <div key={w.id} className="p-2.5 rounded-xl bg-[#140807] border border-[#301714] space-y-1">
+                                <div className="flex justify-between font-bold text-white">
+                                  <span>{Number(w.amount_usdt).toFixed(2)} USDT</span>
+                                  <span className="uppercase text-[10px] text-[#FFC247]">{w.status}</span>
+                                </div>
+                                <div className="text-[10px] font-mono text-[#A6B8AE] break-all">{w.wallet_address}</div>
+                                {w.fee_paid_usdt > 0 && (
+                                  <div className="text-[10px] text-[#00D884]">
+                                    Fee Paid: ${Number(w.fee_paid_usdt).toFixed(2)} ({w.fee_network})
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          )
+                        )}
+
+                        {userDetailsTab === "nfts" && (
+                          userDetailsModal.nfts.length === 0 ? (
+                            <div className="text-center py-6 text-[#A6B8AE]">No NFTs owned yet.</div>
+                          ) : (
+                            userDetailsModal.nfts.map((n: any) => (
+                              <div key={n.order_id} className="p-2.5 rounded-xl bg-[#140807] border border-[#301714] flex items-center gap-2.5">
+                                <img src={n.image_url} alt={n.title} className="w-9 h-9 rounded-lg object-contain bg-[#21100F]" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold text-white truncate">{n.title} ({n.rarity})</div>
+                                  <div className="text-[10px] text-[#A6B8AE]">
+                                    Paid {n.purchase_price} {n.currency} ({n.network})
+                                  </div>
+                                </div>
+                              </div>
+                            ))
+                          )
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Adjust Balance Modal */}
             {adjustModal && (

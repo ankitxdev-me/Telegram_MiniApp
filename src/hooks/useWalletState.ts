@@ -279,7 +279,7 @@ export function useWalletState() {
         // Immediately mutate stateRef.current so sequential calls don't overwrite with stale data
         stateRef.current = { ...stateRef.current, ...current };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-      } catch {}
+      } catch { }
     },
     []
   );
@@ -299,7 +299,7 @@ export function useWalletState() {
     let savedSession: string | null = null;
     try {
       savedSession = localStorage.getItem("cw_session");
-    } catch {}
+    } catch { }
 
     // INSTANT STANDALONE BROWSER LOCKDOWN:
     // If not inside Telegram and no verified session exists, block IMMEDIATELY!
@@ -340,7 +340,7 @@ export function useWalletState() {
         if (parsed.globalLeaderboard && Array.isArray(parsed.globalLeaderboard)) setGlobalLeaderboard(parsed.globalLeaderboard);
         if (parsed.countryLeaderboard && Array.isArray(parsed.countryLeaderboard)) setCountryLeaderboard(parsed.countryLeaderboard);
       }
-    } catch {}
+    } catch { }
 
     // 2. Telegram Auth & Server Database Synchronization
     try {
@@ -360,7 +360,7 @@ export function useWalletState() {
           if (userJson) {
             try {
               tgUser = JSON.parse(userJson);
-            } catch {}
+            } catch { }
           }
         }
       }
@@ -394,7 +394,7 @@ export function useWalletState() {
             setIsBrowserBlocked(true);
             try {
               localStorage.removeItem("cw_session");
-            } catch {}
+            } catch { }
             return;
           }
 
@@ -410,7 +410,7 @@ export function useWalletState() {
               setSessionToken(data.sessionToken);
               try {
                 localStorage.setItem("cw_session", data.sessionToken);
-              } catch {}
+              } catch { }
             }
 
             if (data.tasks && Array.isArray(data.tasks)) {
@@ -479,8 +479,8 @@ export function useWalletState() {
             }
           }
         })
-        .catch(() => {});
-    } catch {}
+        .catch(() => { });
+    } catch { }
   }, []);
 
   const showToast = useCallback((message: string, type: "ok" | "err" | "" = "") => {
@@ -499,7 +499,7 @@ export function useWalletState() {
       const next = !prev;
       try {
         localStorage.setItem("cw_hide", next ? "1" : "0");
-      } catch {}
+      } catch { }
       return next;
     });
   }, []);
@@ -509,7 +509,7 @@ export function useWalletState() {
     let storedSession: string | null = null;
     try {
       storedSession = localStorage.getItem("cw_session");
-    } catch {}
+    } catch { }
 
     const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
     const initDataString = tg?.initData || "";
@@ -536,7 +536,7 @@ export function useWalletState() {
             setSessionToken(data.sessionToken);
             try {
               localStorage.setItem("cw_session", data.sessionToken);
-            } catch {}
+            } catch { }
           }
           if (data.user) setUser(data.user);
           if (data.referralStats) setReferralStats(data.referralStats);
@@ -572,7 +572,7 @@ export function useWalletState() {
       let storedSession: string | null = null;
       try {
         storedSession = localStorage.getItem("cw_session");
-      } catch {}
+      } catch { }
 
       const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
       const initDataString = tg?.initData || "";
@@ -592,7 +592,7 @@ export function useWalletState() {
             setIsBrowserBlocked(true);
             try {
               localStorage.removeItem("cw_session");
-            } catch {}
+            } catch { }
             return;
           }
 
@@ -602,7 +602,7 @@ export function useWalletState() {
               setSessionToken(data.sessionToken);
               try {
                 localStorage.setItem("cw_session", data.sessionToken);
-              } catch {}
+              } catch { }
             }
             if (data.user) setUser(data.user);
             if (data.referralStats) setReferralStats(data.referralStats);
@@ -623,7 +623,7 @@ export function useWalletState() {
             });
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     };
 
     syncData();
@@ -1350,7 +1350,7 @@ export function useWalletState() {
         if (res.ok && res.user) {
           setUser(res.user);
         }
-      } catch {}
+      } catch { }
     },
     [user.id, user.telegram_id, sessionToken]
   );

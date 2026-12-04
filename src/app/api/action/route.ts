@@ -20,12 +20,12 @@ async function formatUserForClient(dbUser: any, countries?: any[]) {
     balance_usdt: Number(dbUser.balance_usdt) || 0,
     country: dbUser.country_code
       ? {
-          code: dbUser.country_code,
-          name: dbUser.country_name || countryObj?.name || "",
-          rank: countryObj?.rank || 1,
-          members: countryObj?.members || 1,
-          points: countryObj?.points || dbUser.country_points || 0,
-        }
+        code: dbUser.country_code,
+        name: dbUser.country_name || countryObj?.name || "",
+        rank: countryObj?.rank || 1,
+        members: countryObj?.members || 1,
+        points: countryObj?.points || dbUser.country_points || 0,
+      }
       : null,
     streak: dbUser.streak || 0,
     completed_days: dbUser.completed_days || 0,
@@ -258,7 +258,8 @@ export async function POST(req: Request) {
           }, { status: 400 });
         }
 
-        if (existingUt && (existingUt.user_state === "done" || existingUt.state === "done")) {
+        const claimed = await supabaseDB.claimOneTimeTask(targetUserId, task.id);
+        if (!claimed) {
           return NextResponse.json({
             ok: false,
             error: "Country guild reward has already been claimed!",
@@ -268,7 +269,6 @@ export async function POST(req: Request) {
         const rewardUsdt = Number(task.reward_usdt) || 0.50;
         const rewardPoints = Number(task.reward_points) || 5;
 
-        await supabaseDB.updateUserTask(targetUserId, task.id, "done", 0, 1);
         if (rewardUsdt > 0) {
           await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title || "Join Country Guild");
         }
@@ -277,7 +277,8 @@ export async function POST(req: Request) {
         }
         await supabaseDB.checkAndAwardReferralReward(targetUserId);
       } else if (task.mode === "link" || task.mode === "social") {
-        if (existingUt && (existingUt.user_state === "done" || existingUt.state === "done")) {
+        const claimed = await supabaseDB.claimOneTimeTask(targetUserId, task.id);
+        if (!claimed) {
           return NextResponse.json({
             ok: false,
             error: "This task reward has already been claimed!",
@@ -287,7 +288,6 @@ export async function POST(req: Request) {
         const rewardUsdt = Number(task.reward_usdt) || 0.25;
         const rewardPoints = Number(task.reward_points) || 5;
 
-        await supabaseDB.updateUserTask(targetUserId, task.id, "done", 0, 1);
         if (rewardUsdt > 0) {
           await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
         }
@@ -315,7 +315,8 @@ export async function POST(req: Request) {
           await supabaseDB.addPoints(targetUserId, rewardPoints);
         }
       } else {
-        if (existingUt && (existingUt.user_state === "done" || existingUt.state === "done")) {
+        const claimed = await supabaseDB.claimOneTimeTask(targetUserId, task.id);
+        if (!claimed) {
           return NextResponse.json({
             ok: false,
             error: "Task reward has already been claimed!",
@@ -325,7 +326,6 @@ export async function POST(req: Request) {
         const rewardUsdt = Number(task.reward_usdt) || 0;
         const rewardPoints = Number(task.reward_points) || 5;
 
-        await supabaseDB.updateUserTask(targetUserId, task.id, "done", 0, 1);
         if (rewardUsdt > 0) {
           await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
         }

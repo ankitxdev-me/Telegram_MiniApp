@@ -686,7 +686,12 @@ export const supabaseDB = {
     const referrer = refRes.rows[0];
     if (!referrer) return { awarded: false };
 
-    await pool.query("UPDATE users SET referral_reward_paid = 1 WHERE id = $1", [userId]);
+    // Atomic lock: only proceed if referral_reward_paid was 0/NULL (prevents double-credit race condition)
+    const lockRes = await pool.query(
+      "UPDATE users SET referral_reward_paid = 1 WHERE id = $1 AND (referral_reward_paid = 0 OR referral_reward_paid IS NULL) RETURNING id",
+      [userId]
+    );
+    if (lockRes.rows.length === 0) return { awarded: false };
 
     const sysSettings = await supabaseDB.getSystemSettings();
     const rewardUsdt = sysSettings.referral_reward_usdt || 0.50;
@@ -758,6 +763,23 @@ export const supabaseDB = {
     );
   },
 
+  claimOneTimeTask: async (userId: number, taskId: number): Promise<boolean> => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(
+      `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
+       VALUES ($1, $2, 'done', 0, 1, NOW())
+       ON CONFLICT (user_id, task_id) DO UPDATE SET
+         state = 'done',
+         links_done = 1,
+         updated_at = NOW()
+       WHERE user_tasks.state != 'done'
+       RETURNING id`,
+      [userId, taskId]
+    );
+    return res.rows.length > 0;
+  },
+
   addPoints: async (userId: number, points: number) => {
     await ensureSchema();
     const pool = getSupabasePool();
@@ -790,13 +812,15 @@ export const supabaseDB = {
     const totalRewardUsdt = Number((dailyReward + extraStreakBonus).toFixed(2));
     const rewardPoints = config.reward_points || 5;
 
-    const newBalance = Number((user.balance_usdt + totalRewardUsdt).toFixed(2));
-    const newPoints = user.country_points + rewardPoints;
-
-    await pool.query(
-      `UPDATE users SET balance_usdt = $1, streak = $2, completed_days = $3, last_checkin_date = $4, country_points = $5 WHERE id = $6`,
-      [newBalance, nextStreak, nextDays, todayStr, newPoints, userId]
+    const updRes = await pool.query(
+      `UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2), streak = $2, completed_days = $3, last_checkin_date = $4, country_points = country_points + $5
+       WHERE id = $6 AND (last_checkin_date IS NULL OR last_checkin_date != $4)
+       RETURNING id`,
+      [totalRewardUsdt, nextStreak, nextDays, todayStr, rewardPoints, userId]
     );
+    if (updRes.rows.length === 0) {
+      throw new Error("Already checked in today. Please return tomorrow.");
+    }
 
     if (user.country_code) {
       await pool.query("UPDATE countries SET points = points + $1 WHERE code = $2", [rewardPoints, user.country_code]);
@@ -1137,7 +1161,14 @@ export const supabaseDB = {
     const sendAmount = effectiveFee > 0 ? amount : Math.max(0, Number((amount - effectiveFee).toFixed(2)));
     const wdId = `wd_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    await pool.query("UPDATE users SET balance_usdt = 0.00 WHERE id = $1", [userId]);
+    // Atomic balance debit: prevents double-withdrawal race conditions
+    const debitRes = await pool.query(
+      "UPDATE users SET balance_usdt = 0.00 WHERE id = $1 AND balance_usdt >= $2 RETURNING id",
+      [userId, minWithdraw]
+    );
+    if (debitRes.rows.length === 0) {
+      throw new Error("Insufficient balance or withdrawal already in progress.");
+    }
 
     await pool.query(
       `INSERT INTO withdrawals (id, user_id, amount_usdt, send_usdt, wallet_address, status, fee_paid_usdt, fee_tx_hash, fee_network)
@@ -1395,10 +1426,18 @@ export const supabaseDB = {
 
     if (action === "approve") {
       const finalHash = txHash?.trim() || `0x${Math.random().toString(16).substring(2, 10)}${Math.random().toString(16).substring(2, 10)}`;
-      await pool.query("UPDATE withdrawals SET status = 'completed', tx_hash = $1 WHERE id = $2", [finalHash, id]);
+      const upd = await pool.query(
+        "UPDATE withdrawals SET status = 'completed', tx_hash = $1 WHERE id = $2 AND status IN ('processing', 'pending') RETURNING id",
+        [finalHash, id]
+      );
+      if (upd.rows.length === 0) throw new Error("Withdrawal already processed");
       return { success: true, status: "completed", tx_hash: finalHash };
     } else {
-      await pool.query("UPDATE withdrawals SET status = 'rejected' WHERE id = $1", [id]);
+      const upd = await pool.query(
+        "UPDATE withdrawals SET status = 'rejected' WHERE id = $1 AND status IN ('processing', 'pending') RETURNING id",
+        [id]
+      );
+      if (upd.rows.length === 0) throw new Error("Withdrawal already processed");
       await pool.query("UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2", [Number(wd.amount_usdt), Number(wd.user_id)]);
       const txId = `tx_${Date.now()}_refund`;
       await pool.query(
@@ -1429,6 +1468,95 @@ export const supabaseDB = {
       streak: Number(u.streak) || 0,
       referral_count: Number(u.referral_count) || 0,
     }));
+  },
+
+  adminGetUserDetails: async (userId: number) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const userRes = await pool.query("SELECT * FROM users WHERE id = $1", [userId]);
+    if (!userRes.rows[0]) throw new Error("User not found");
+    const user = mapUserRow(userRes.rows[0]);
+
+    let referrer: any = null;
+    if (user.referred_by_id) {
+      const refRes = await pool.query(
+        "SELECT id, telegram_id, username, first_name, last_name FROM users WHERE id = $1",
+        [user.referred_by_id]
+      );
+      if (refRes.rows[0]) {
+        referrer = {
+          id: Number(refRes.rows[0].id),
+          telegram_id: String(refRes.rows[0].telegram_id),
+          username: refRes.rows[0].username || null,
+          first_name: refRes.rows[0].first_name || "User",
+        };
+      }
+    }
+
+    const [txRes, tasksRes, refsRes, wdRes, nftsRes] = await Promise.all([
+      pool.query("SELECT * FROM transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100", [userId]),
+      pool.query(
+        `SELECT ut.task_id, ut.state, ut.ads_done, ut.links_done, ut.updated_at, t.title, t.mode, t.reward_usdt, t.reward_points
+         FROM user_tasks ut
+         JOIN tasks t ON ut.task_id = t.id
+         WHERE ut.user_id = $1
+         ORDER BY ut.updated_at DESC`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT id, telegram_id, username, first_name, last_name, balance_usdt, referral_reward_paid, created_at
+         FROM users WHERE referred_by_id = $1 ORDER BY created_at DESC LIMIT 100`,
+        [userId]
+      ),
+      pool.query("SELECT * FROM withdrawals WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50", [userId]),
+      pool.query(
+        `SELECT un.*, n.title, n.image_url, n.rarity
+         FROM user_nfts un
+         JOIN nfts n ON un.nft_id = n.id
+         WHERE un.user_id = $1 ORDER BY un.purchased_at DESC`,
+        [userId]
+      ),
+    ]);
+
+    return {
+      user,
+      referrer,
+      transactions: txRes.rows.map((t: any) => ({
+        ...t,
+        amount_usdt: Number(t.amount_usdt) || 0,
+        created_at: t.created_at ? new Date(t.created_at).toISOString() : new Date().toISOString(),
+      })),
+      tasks: tasksRes.rows.map((t: any) => ({
+        ...t,
+        task_id: Number(t.task_id),
+        reward_usdt: Number(t.reward_usdt) || 0,
+        reward_points: Number(t.reward_points) || 0,
+        ads_done: Number(t.ads_done) || 0,
+        links_done: Number(t.links_done) || 0,
+      })),
+      referrals: refsRes.rows.map((r: any) => ({
+        id: Number(r.id),
+        telegram_id: String(r.telegram_id),
+        username: r.username || null,
+        first_name: r.first_name || "User",
+        last_name: r.last_name || "",
+        balance_usdt: Number(r.balance_usdt) || 0,
+        referral_reward_paid: Number(r.referral_reward_paid) || 0,
+        created_at: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+      })),
+      withdrawals: wdRes.rows.map((w: any) => ({
+        ...w,
+        amount_usdt: Number(w.amount_usdt) || 0,
+        send_usdt: Number(w.send_usdt) || 0,
+        fee_paid_usdt: Number(w.fee_paid_usdt) || 0,
+        created_at: w.created_at ? new Date(w.created_at).toISOString() : new Date().toISOString(),
+      })),
+      nfts: nftsRes.rows.map((n: any) => ({
+        ...n,
+        purchase_price: Number(n.purchase_price) || 0,
+        purchased_at: n.purchased_at ? new Date(n.purchased_at).toISOString() : new Date().toISOString(),
+      })),
+    };
   },
 
   adminAdjustUserBalance: async (userId: number, amount: number, reason?: string) => {

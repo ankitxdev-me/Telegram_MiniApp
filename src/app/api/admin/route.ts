@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { supabaseDB, isAdminTelegramId, isMasterAdmin, verifyTelegramAuth } from "@/lib/supabaseDb";
 import { verifyBotIsChannelAdmin } from "@/lib/telegram";
 
@@ -10,8 +11,10 @@ const MASTER_ADMIN_CODE = (process.env.MASTER_ADMIN_CODE || process.env.ADMIN_SE
 
 function isValidMasterCode(code?: string | null): boolean {
   if (!code || !MASTER_ADMIN_CODE) return false;
-  const clean = String(code).trim();
-  return clean === MASTER_ADMIN_CODE;
+  const cleanBuf = Buffer.from(String(code).trim(), "utf8");
+  const masterBuf = Buffer.from(MASTER_ADMIN_CODE, "utf8");
+  if (cleanBuf.length !== masterBuf.length) return false;
+  return crypto.timingSafeEqual(cleanBuf, masterBuf);
 }
 
 async function verifyAdmin(req: Request, body?: any, searchParams?: URLSearchParams): Promise<{ ok: boolean; adminId?: string; requiresMasterCode?: boolean; error?: string }> {
@@ -107,6 +110,15 @@ export async function GET(req: Request) {
       const search = searchParams.get("search") || "";
       const users = await supabaseDB.adminGetAllUsers(search);
       return NextResponse.json({ ok: true, users });
+    }
+
+    if (tab === "user_details") {
+      const targetId = Number(searchParams.get("userId") || 0);
+      if (!targetId) {
+        return NextResponse.json({ ok: false, error: "User ID is required" }, { status: 400 });
+      }
+      const details = await supabaseDB.adminGetUserDetails(targetId);
+      return NextResponse.json({ ok: true, details });
     }
 
     if (tab === "admins") {
