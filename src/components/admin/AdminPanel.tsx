@@ -46,6 +46,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     referral_reward_usdt: 0.50,
     min_withdraw: 15.00,
     withdraw_fee: 0.50,
+    ton_withdraw_fee: 0.50,
     prize_pool_usdt: 50000.00,
     withdrawals_enabled: true,
     admin_ton_wallet: "",
@@ -564,6 +565,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           referral_reward_usdt: Number(systemSettings.referral_reward_usdt),
           min_withdraw: Number(systemSettings.min_withdraw),
           withdraw_fee: Number(systemSettings.withdraw_fee),
+          ton_withdraw_fee: Number(systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee),
           prize_pool_usdt: Number(systemSettings.prize_pool_usdt),
           withdrawals_enabled: systemSettings.withdrawals_enabled !== false,
           admin_ton_wallet: systemSettings.admin_ton_wallet || "",
@@ -1567,16 +1569,16 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                     </div>
                   </div>
 
-                  {/* Withdrawal Network Fee */}
+                  {/* Withdrawal Network Fee (EVM) */}
                   <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17]">
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <span>💸</span> Withdrawal Fee
+                        <span>🦊</span> EVM Fee (BNB / ETH / POL)
                       </label>
-                      <span className="text-[11px] font-bold text-[#FF5A5F]">{Number(systemSettings.withdraw_fee || 0).toFixed(2)} USDT</span>
+                      <span className="text-[11px] font-bold text-[#FF5A5F]">${Number(systemSettings.withdraw_fee || 0).toFixed(2)} USD</span>
                     </div>
                     <p className="text-[10px] text-[#A6B8AE] mb-2">
-                      Upfront verification fee paid by user via wallet before submitting payout.
+                      USD fee auto-converted to live BNB, ETH, or POL price on withdrawal.
                     </p>
                     <div className="relative">
                       <input
@@ -1588,7 +1590,32 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                         required
                         className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
                       />
-                      <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">USDT</span>
+                      <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">USD</span>
+                    </div>
+                  </div>
+
+                  {/* TON Withdrawal Fee */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17]">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>💎</span> TON Withdrawal Fee
+                      </label>
+                      <span className="text-[11px] font-bold text-[#5AC8FA]">${Number(systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee ?? 0).toFixed(2)} USD</span>
+                    </div>
+                    <p className="text-[10px] text-[#A6B8AE] mb-2">
+                      USD fee auto-converted to live TON price for TON Wallet withdrawals.
+                    </p>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee ?? 0}
+                        onChange={(e) => setSystemSettings({ ...systemSettings, ton_withdraw_fee: parseFloat(e.target.value) || 0 })}
+                        required
+                        className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
+                      />
+                      <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">USD</span>
                     </div>
                   </div>
 

@@ -7,7 +7,7 @@ import { fmtU } from "@/lib/utils";
 import { WithdrawalRow } from "@/components/ui/WithdrawalRow";
 import { Button } from "@/components/ui/Button";
 import { SnowCap } from "@/components/decorations/SnowCap";
-import { useAppWallet } from "@/components/wallet/WalletProvider";
+import { useAppWallet, EVM_CHAIN_CONFIG, EvmChainKey } from "@/components/wallet/WalletProvider";
 import { ConnectWalletModal } from "@/components/wallet/ConnectWalletModal";
 
 interface WithdrawSectionProps {
@@ -33,10 +33,24 @@ interface WithdrawSectionProps {
   showToast?: (msg: string, type?: "ok" | "err" | "") => void;
 }
 
+interface LivePrices {
+  ton: number;
+  bnb: number;
+  eth: number;
+  pol: number;
+}
+
 function shortAddr(addr?: string | null) {
   if (!addr) return "";
   if (addr.length <= 14) return addr;
   return `${addr.slice(0, 8)}...${addr.slice(-6)}`;
+}
+
+function formatCrypto(val: number): string {
+  if (!val || isNaN(val)) return "0";
+  if (val >= 1) return val.toFixed(4);
+  if (val >= 0.01) return val.toFixed(5);
+  return val.toFixed(6);
 }
 
 export function WithdrawSection({
@@ -49,23 +63,52 @@ export function WithdrawSection({
   onSaveWallet,
   showToast,
 }: WithdrawSectionProps) {
-  const [selectedNetwork, setSelectedNetwork] = useState<"ton" | "bsc">("ton");
+  const [selectedNetwork, setSelectedNetwork] = useState<"ton" | "evm">("ton");
   const [payingFee, setPayingFee] = useState(false);
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [livePrices, setLivePrices] = useState<LivePrices>({
+    ton: settings.ton_price_usd || 5.0,
+    bnb: 600.0,
+    eth: 3200.0,
+    pol: 0.45,
+  });
 
   const {
     tonAddress,
     tonConnected,
     evmAddress,
     evmConnected,
+    evmChain,
+    setEvmChain,
     connectTelegramWallet,
     connectTonkeeper,
     disconnectTon,
     sendTonPayment,
     connectEvm,
     disconnectEvm,
-    sendEvmUsdtPayment,
+    sendEvmNativePayment,
   } = useAppWallet();
+
+  // Fetch latest live token prices (TON, BNB, ETH, POL)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/prices")
+      .then((r) => r.json())
+      .then((res) => {
+        if (active && res.ok && res.prices) {
+          setLivePrices({
+            ton: Number(res.prices.ton) || settings.ton_price_usd || 5.0,
+            bnb: Number(res.prices.bnb) || 600.0,
+            eth: Number(res.prices.eth) || 3200.0,
+            pol: Number(res.prices.pol) || 0.45,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [settings.ton_price_usd]);
 
   // Persist connected wallet addresses linked to Telegram ID
   useEffect(() => {
@@ -85,18 +128,40 @@ export function WithdrawSection({
     if (tonConnected && !evmConnected) {
       setSelectedNetwork("ton");
     } else if (evmConnected && !tonConnected) {
-      setSelectedNetwork("bsc");
+      setSelectedNetwork("evm");
     }
   }, [tonConnected, evmConnected]);
 
   const balance = user.balance_usdt;
   const minWithdraw = settings.min_withdraw;
-  const fee = settings.withdraw_fee || 0;
   const withdrawalsEnabled = settings.withdrawals_enabled !== false;
-  const tonPriceUsd = settings.ton_price_usd || 5.0;
-  const feeInTon = Number((fee / tonPriceUsd).toFixed(4));
-  const receiveAmount = fee > 0 ? balance : Math.max(0, balance - fee);
 
+  // Separate USD fee for TON vs EVM (BNB / ETH / Polygon)
+  const evmFeeUsd = settings.withdraw_fee || 0;
+  const tonFeeUsd = settings.ton_withdraw_fee !== undefined ? settings.ton_withdraw_fee : evmFeeUsd;
+  const activeFeeUsd = selectedNetwork === "ton" ? tonFeeUsd : evmFeeUsd;
+
+  // Dynamic live token conversion
+  const activeSymbol =
+    selectedNetwork === "ton"
+      ? "TON"
+      : EVM_CHAIN_CONFIG[evmChain]?.symbol || "BNB";
+
+  const activeTokenPriceUsd =
+    selectedNetwork === "ton"
+      ? livePrices.ton
+      : evmChain === "eth"
+      ? livePrices.eth
+      : evmChain === "polygon"
+      ? livePrices.pol
+      : livePrices.bnb;
+
+  const activeFeeInToken =
+    activeFeeUsd > 0 && activeTokenPriceUsd > 0
+      ? Number((activeFeeUsd / activeTokenPriceUsd).toFixed(6))
+      : 0;
+
+  const receiveAmount = activeFeeUsd > 0 ? balance : Math.max(0, balance - activeFeeUsd);
   const activeWalletAddress = selectedNetwork === "ton" ? tonAddress : evmAddress;
   const isWalletConnected = Boolean(activeWalletAddress);
 
@@ -117,8 +182,8 @@ export function WithdrawSection({
     try {
       const addr = await connectEvm();
       if (addr) {
-        setSelectedNetwork("bsc");
-        showToast?.("EVM Wallet connected!", "ok");
+        setSelectedNetwork("evm");
+        showToast?.("WalletConnect connected!", "ok");
       } else {
         showToast?.("Wallet connection cancelled", "err");
       }
@@ -131,37 +196,38 @@ export function WithdrawSection({
     e.preventDefault();
     if (!canWithdraw || !activeWalletAddress) return;
 
-    if (fee <= 0) {
-      onRequestWithdraw(activeWalletAddress, balance, 0, null, selectedNetwork);
+    const feeNetworkLabel = selectedNetwork === "ton" ? "ton" : evmChain;
+
+    if (activeFeeUsd <= 0) {
+      onRequestWithdraw(activeWalletAddress, balance, 0, null, feeNetworkLabel);
       return;
     }
 
-    // Upfront verification fee payment via connected wallet
     try {
       setPayingFee(true);
       if (selectedNetwork === "ton") {
         if (!settings.admin_ton_wallet) {
           throw new Error("Admin TON receiving wallet is not configured yet.");
         }
-        showToast?.(`Confirm ${feeInTon} TON ($${fmtU(fee)}) verification fee in your TON wallet...`, "");
-        const payment = await sendTonPayment(settings.admin_ton_wallet, feeInTon);
+        showToast?.(`Confirm ${formatCrypto(activeFeeInToken)} TON ($${fmtU(activeFeeUsd)}) fee in TON wallet...`, "");
+        const payment = await sendTonPayment(settings.admin_ton_wallet, activeFeeInToken);
         showToast?.("Fee verified! Submitting payout request to Admin...", "");
         if (onSubmitDirectWithdraw) {
-          await onSubmitDirectWithdraw(activeWalletAddress, balance, fee, payment.txHash, "ton");
+          await onSubmitDirectWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, "ton");
         } else {
-          onRequestWithdraw(activeWalletAddress, balance, fee, payment.txHash, "ton");
+          onRequestWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, "ton");
         }
       } else {
         if (!settings.admin_evm_wallet) {
-          throw new Error("Admin BSC receiving wallet is not configured yet.");
+          throw new Error("Admin EVM receiving wallet is not configured yet.");
         }
-        showToast?.(`Confirm $${fmtU(fee)} USDT verification fee in Trust Wallet / MetaMask...`, "");
-        const payment = await sendEvmUsdtPayment(settings.admin_evm_wallet, fee);
+        showToast?.(`Confirm ${formatCrypto(activeFeeInToken)} ${activeSymbol} ($${fmtU(activeFeeUsd)}) in your wallet...`, "");
+        const payment = await sendEvmNativePayment(settings.admin_evm_wallet, activeFeeInToken, evmChain);
         showToast?.("Fee verified! Submitting payout request to Admin...", "");
         if (onSubmitDirectWithdraw) {
-          await onSubmitDirectWithdraw(activeWalletAddress, balance, fee, payment.txHash, "bsc");
+          await onSubmitDirectWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, evmChain);
         } else {
-          onRequestWithdraw(activeWalletAddress, balance, fee, payment.txHash, "bsc");
+          onRequestWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, evmChain);
         }
       }
     } catch (err: any) {
@@ -227,11 +293,15 @@ export function WithdrawSection({
             <span>Connect Your Wallet</span>
           </button>
         ) : (
-          <div className="p-3.5 rounded-[16px] bg-[#140807] border-[1.5px] border-emerald-500/45 space-y-2">
+          <div className="p-3.5 rounded-[16px] bg-[#140807] border-[1.5px] border-emerald-500/45 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-black text-[var(--g)] uppercase flex items-center gap-1">
                 <span>✓</span>
-                <span>{selectedNetwork === "ton" ? "TON Wallet Connected" : "WalletConnect (BSC) Connected"}</span>
+                <span>
+                  {selectedNetwork === "ton"
+                    ? "TON Wallet Connected"
+                    : `WalletConnect (${EVM_CHAIN_CONFIG[evmChain]?.name})`}
+                </span>
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -253,9 +323,11 @@ export function WithdrawSection({
                 </button>
               </div>
             </div>
+
             <div className="text-[12.5px] font-mono font-bold text-white break-all">
               {activeWalletAddress}
             </div>
+
             {tonConnected && evmConnected && (
               <div className="flex gap-1.5 pt-1">
                 <button
@@ -269,29 +341,54 @@ export function WithdrawSection({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedNetwork("bsc")}
+                  onClick={() => setSelectedNetwork("evm")}
                   className={`flex-1 py-1 rounded-lg text-[11px] font-bold ${
-                    selectedNetwork === "bsc" ? "bg-[var(--g)] text-[var(--gtxt)]" : "bg-[var(--card2)] text-[var(--muted)]"
+                    selectedNetwork === "evm" ? "bg-[var(--g)] text-[var(--gtxt)]" : "bg-[var(--card2)] text-[var(--muted)]"
                   }`}
                 >
-                  Use BSC ({shortAddr(evmAddress)})
+                  Use EVM ({shortAddr(evmAddress)})
                 </button>
+              </div>
+            )}
+
+            {/* EVM Network Picker (BSC / Ethereum / Polygon) */}
+            {selectedNetwork === "evm" && (
+              <div className="pt-1.5 border-t border-[#301714]">
+                <div className="text-[10px] font-bold text-[var(--muted)] uppercase mb-1.5">
+                  Select Fee Network
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(["bsc", "eth", "polygon"] as EvmChainKey[]).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setEvmChain(key)}
+                      className={`py-1.5 px-2 rounded-[10px] text-[11px] font-extrabold border transition-all ${
+                        evmChain === key
+                          ? "bg-[var(--g)] text-[var(--gtxt)] border-[var(--g)]"
+                          : "bg-[var(--card2)] text-[var(--muted)] border-[#51201B]"
+                      }`}
+                    >
+                      {EVM_CHAIN_CONFIG[key].label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
         )}
 
         {/* Verification Fee Notice */}
-        {fee > 0 && (
+        {activeFeeUsd > 0 && (
           <div className="card-base p-3.5 mt-3.5 rounded-[16px] border border-[#0098EA]/35 bg-[#0098EA]/5">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[12.5px] font-black text-white">Wallet Verification Fee</span>
               <span className="text-[12.5px] font-black text-[#5AC8FA]">
-                ${fmtU(fee)} USD {selectedNetwork === "ton" ? `(${feeInTon} TON)` : "(BEP20 USDT)"}
+                ${fmtU(activeFeeUsd)} ≈ {formatCrypto(activeFeeInToken)} {activeSymbol}
               </span>
             </div>
             <div className="text-[11px] text-[var(--muted)] font-medium leading-relaxed">
-              To verify wallet ownership and prevent automated abuse, a small ${fmtU(fee)} verification fee is sent via your connected wallet before your payout request is submitted to Admin.
+              Live rate: 1 {activeSymbol} = ${activeTokenPriceUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })} USD. Fee is sent via your connected wallet before your payout is submitted to Admin.
             </div>
           </div>
         )}
@@ -305,7 +402,9 @@ export function WithdrawSection({
           <div className="flex justify-between items-center py-1">
             <span>Verification Fee</span>
             <b className="text-[var(--text)] font-extrabold">
-              {fee > 0 ? `$${fmtU(fee)} (${selectedNetwork === "ton" ? `${feeInTon} TON` : "USDT"})` : "0.00 USDT"}
+              {activeFeeUsd > 0
+                ? `$${fmtU(activeFeeUsd)} (${formatCrypto(activeFeeInToken)} ${activeSymbol})`
+                : "0.00 USDT"}
             </b>
           </div>
           <div className="flex justify-between items-center pt-2.5 mt-1.5 border-t border-dashed border-[var(--line)]">
@@ -332,8 +431,8 @@ export function WithdrawSection({
             ? "Connect Wallet to Withdraw"
             : payingFee
             ? "Confirming Fee in Wallet..."
-            : fee > 0 && balance >= minWithdraw
-            ? `Pay $${fmtU(fee)} Fee & Withdraw ${fmtU(balance)} USDT`
+            : activeFeeUsd > 0 && balance >= minWithdraw
+            ? `Pay ${formatCrypto(activeFeeInToken)} ${activeSymbol} ($${fmtU(activeFeeUsd)}) & Withdraw`
             : balance > 0
             ? `Withdraw ${fmtU(balance)} USDT`
             : "Withdraw"}

@@ -23,6 +23,7 @@ export interface Country {
 export interface Settings {
   min_withdraw: number;
   withdraw_fee: number;
+  ton_withdraw_fee?: number;
   referral_reward_usdt: number;
   welcome_bonus_usdt?: number;
   prize_pool_usdt?: number;

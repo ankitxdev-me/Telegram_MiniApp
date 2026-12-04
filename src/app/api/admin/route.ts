@@ -238,6 +238,7 @@ export async function POST(req: Request) {
         referral_reward_usdt: body.referral_reward_usdt !== undefined ? Number(body.referral_reward_usdt) : undefined,
         min_withdraw: body.min_withdraw !== undefined ? Number(body.min_withdraw) : (body.min_withdraw_usdt !== undefined ? Number(body.min_withdraw_usdt) : undefined),
         withdraw_fee: body.withdraw_fee !== undefined ? Number(body.withdraw_fee) : (body.withdraw_fee_usdt !== undefined ? Number(body.withdraw_fee_usdt) : undefined),
+        ton_withdraw_fee: body.ton_withdraw_fee !== undefined ? Number(body.ton_withdraw_fee) : undefined,
         prize_pool_usdt: body.prize_pool_usdt !== undefined ? Number(body.prize_pool_usdt) : undefined,
         withdrawals_enabled: body.withdrawals_enabled !== undefined ? body.withdrawals_enabled : undefined,
         admin_ton_wallet: body.admin_ton_wallet !== undefined ? String(body.admin_ton_wallet) : undefined,

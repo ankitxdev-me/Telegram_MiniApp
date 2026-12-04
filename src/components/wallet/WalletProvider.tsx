@@ -3,11 +3,24 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { TonConnectUIProvider, useTonConnectUI, useTonAddress } from "@tonconnect/ui-react";
 
+export type EvmChainKey = "bsc" | "eth" | "polygon";
+
+export const EVM_CHAIN_CONFIG: Record<
+  EvmChainKey,
+  { idNum: number; idHex: string; label: string; symbol: string; name: string }
+> = {
+  bsc: { idNum: 56, idHex: "0x38", label: "BNB (BEP20)", symbol: "BNB", name: "BNB Smart Chain" },
+  eth: { idNum: 1, idHex: "0x1", label: "ETH (ERC20)", symbol: "ETH", name: "Ethereum" },
+  polygon: { idNum: 137, idHex: "0x89", label: "POL (Polygon)", symbol: "POL", name: "Polygon" },
+};
+
 interface WalletContextValue {
   tonAddress: string | null;
   tonConnected: boolean;
   evmAddress: string | null;
   evmConnected: boolean;
+  evmChain: EvmChainKey;
+  setEvmChain: (chain: EvmChainKey) => void;
   connectTon: () => Promise<void>;
   connectTelegramWallet: () => Promise<void>;
   connectTonkeeper: () => Promise<void>;
@@ -16,6 +29,11 @@ interface WalletContextValue {
   connectEvm: () => Promise<string | null>;
   disconnectEvm: () => Promise<void>;
   sendEvmUsdtPayment: (toAddress: string, amountUsd: number) => Promise<{ txHash: string; address: string }>;
+  sendEvmNativePayment: (
+    toAddress: string,
+    amountCoin: number,
+    chainKey: EvmChainKey
+  ) => Promise<{ txHash: string; address: string }>;
   hasInjectedEvm: boolean;
   hasWalletConnect: boolean;
 }
@@ -34,10 +52,19 @@ function encodeErc20Transfer(to: string, amountWeiHex: string): string {
   return `0xa9059cbb${cleanTo}${cleanAmt}`;
 }
 
+function chainHexToKey(chainIdHex?: string | number | null): EvmChainKey {
+  if (!chainIdHex) return "bsc";
+  const str = String(chainIdHex).toLowerCase();
+  if (str === "0x1" || str === "1") return "eth";
+  if (str === "0x89" || str === "137") return "polygon";
+  return "bsc";
+}
+
 function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   const [tonConnectUI] = useTonConnectUI();
   const userFriendlyTonAddress = useTonAddress();
   const [evmAddress, setEvmAddress] = useState<string | null>(null);
+  const [evmChain, setEvmChain] = useState<EvmChainKey>("bsc");
   const [hasInjectedEvm, setHasInjectedEvm] = useState(false);
   const wcProviderRef = useRef<any>(null);
 
@@ -50,14 +77,24 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         .then((accounts: string[]) => {
           if (accounts && accounts.length > 0) setEvmAddress(accounts[0]);
         })
+        .catch(() => { });
+
+      eth
+        .request({ method: "eth_chainId" })
+        .then((cid: string) => setEvmChain(chainHexToKey(cid)))
         .catch(() => {});
 
       const handleAccountsChanged = (accounts: string[]) => {
         setEvmAddress(accounts && accounts.length > 0 ? accounts[0] : null);
       };
+      const handleChainChanged = (cid: string) => {
+        setEvmChain(chainHexToKey(cid));
+      };
       eth.on?.("accountsChanged", handleAccountsChanged);
+      eth.on?.("chainChanged", handleChainChanged);
       return () => {
         eth.removeListener?.("accountsChanged", handleAccountsChanged);
+        eth.removeListener?.("chainChanged", handleChainChanged);
       };
     }
   }, []);
@@ -124,22 +161,18 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const connectEvm = useCallback(async (): Promise<string | null> => {
-    // 1. Prefer injected provider if available
     const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
     if (eth) {
       const accounts: string[] = await eth.request({ method: "eth_requestAccounts" });
       const addr = accounts?.[0] || null;
       setEvmAddress(addr);
       try {
-        await eth.request({
-          method: "wallet_switchEthereumChain",
-          params: [{ chainId: BSC_CHAIN_ID_HEX }],
-        });
-      } catch {}
+        const cid = await eth.request({ method: "eth_chainId" });
+        setEvmChain(chainHexToKey(cid));
+      } catch { }
       return addr;
     }
 
-    // 2. Use WalletConnect v2 (requires NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID from cloud.reown.com)
     if (!WC_PROJECT_ID) {
       throw new Error(
         "WalletConnect Project ID (NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID) is not configured yet. Please use Telegram Wallet or Tonkeeper."
@@ -150,7 +183,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     const provider = await EthereumProvider.init({
       projectId: WC_PROJECT_ID,
       chains: [BSC_CHAIN_ID_NUM],
-      optionalChains: [1, BSC_CHAIN_ID_NUM],
+      optionalChains: [1, BSC_CHAIN_ID_NUM, 137],
       showQrModal: true,
       metadata: {
         name: "Christmas Wallet",
@@ -164,8 +197,12 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     const accounts: string[] = provider.accounts || [];
     const addr = accounts[0] || null;
     setEvmAddress(addr);
+    setEvmChain(chainHexToKey(provider.chainId));
     provider.on("accountsChanged", (accs: string[]) => {
       setEvmAddress(accs?.[0] || null);
+    });
+    provider.on("chainChanged", (cid: string | number) => {
+      setEvmChain(chainHexToKey(cid));
     });
     provider.on("disconnect", () => {
       wcProviderRef.current = null;
@@ -178,7 +215,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     if (wcProviderRef.current) {
       try {
         await wcProviderRef.current.disconnect();
-      } catch {}
+      } catch { }
       wcProviderRef.current = null;
     }
     setEvmAddress(null);
@@ -201,9 +238,8 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
           method: "wallet_switchEthereumChain",
           params: [{ chainId: BSC_CHAIN_ID_HEX }],
         });
-      } catch {}
+      } catch { }
 
-      // BSC USDT uses 18 decimals
       const weiBigInt = BigInt(Math.round(amountUsd * 100)) * BigInt("10000000000000000");
       const data = encodeErc20Transfer(toAddress.trim(), weiBigInt.toString(16));
 
@@ -224,6 +260,47 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     [evmAddress, connectEvm, getActiveEvmProvider]
   );
 
+  const sendEvmNativePayment = useCallback(
+    async (toAddress: string, amountCoin: number, chainKey: EvmChainKey) => {
+      let provider = getActiveEvmProvider();
+      let from = evmAddress;
+      if (!provider || !from) {
+        from = await connectEvm();
+        provider = getActiveEvmProvider();
+      }
+      if (!provider || !from) {
+        throw new Error("WalletConnect connection was cancelled.");
+      }
+
+      const targetChain = EVM_CHAIN_CONFIG[chainKey];
+      try {
+        await provider.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: targetChain.idHex }],
+        });
+      } catch {}
+
+      // Convert native coin amount (18 decimals) cleanly to wei hex
+      const scaledUnits = BigInt(Math.max(1, Math.round(amountCoin * 1e8)));
+      const weiBigInt = scaledUnits * BigInt("10000000000");
+      const valueHex = `0x${weiBigInt.toString(16)}`;
+
+      const txHash: string = await provider.request({
+        method: "eth_sendTransaction",
+        params: [
+          {
+            from,
+            to: toAddress.trim(),
+            value: valueHex,
+          },
+        ],
+      });
+
+      return { txHash, address: from };
+    },
+    [evmAddress, connectEvm, getActiveEvmProvider]
+  );
+
   return (
     <WalletContext.Provider
       value={{
@@ -231,6 +308,8 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         tonConnected: Boolean(userFriendlyTonAddress),
         evmAddress,
         evmConnected: Boolean(evmAddress),
+        evmChain,
+        setEvmChain,
         connectTon,
         connectTelegramWallet,
         connectTonkeeper,
@@ -239,6 +318,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         connectEvm,
         disconnectEvm,
         sendEvmUsdtPayment,
+        sendEvmNativePayment,
         hasInjectedEvm,
         hasWalletConnect: Boolean(WC_PROJECT_ID),
       }}

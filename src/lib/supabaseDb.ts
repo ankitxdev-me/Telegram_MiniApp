@@ -6,7 +6,7 @@ import { WORLD_COUNTRIES } from "../data/worldCountries";
 
 try {
   dns.setDefaultResultOrder("ipv4first");
-} catch {}
+} catch { }
 
 let poolInstance: Pool | null = null;
 let schemaPromise: Promise<void> | null = null;
@@ -222,6 +222,7 @@ async function initSchema(): Promise<void> {
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_ton_wallet TEXT DEFAULT NULL;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_evm_wallet TEXT DEFAULT NULL;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_price_usd NUMERIC(10, 4) DEFAULT 5.00;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_withdraw_fee_usdt NUMERIC(10, 2) DEFAULT NULL;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_system INT DEFAULT 0;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_active INT DEFAULT 1;
     `);
@@ -510,10 +511,10 @@ export const supabaseDB = {
         sendTelegramMessage(
           referrerTgId,
           `🔔 <b>New Referral Registered!</b>\n\n` +
-            `User <b>${invitedName}</b> (@${profile?.username || cleanId}) joined using your invite link!\n\n` +
-            `⏳ <b>Reward Status: Pending Channel Tasks</b>\n` +
-            `To receive your <b>+${refReward.toFixed(2)} USDT</b> reward, your referral must join all required Telegram channels in the app.`
-        ).catch(() => {});
+          `User <b>${invitedName}</b> (@${profile?.username || cleanId}) joined using your invite link!\n\n` +
+          `⏳ <b>Reward Status: Pending Channel Tasks</b>\n` +
+          `To receive your <b>+${refReward.toFixed(2)} USDT</b> reward, your referral must join all required Telegram channels in the app.`
+        ).catch(() => { });
       }
 
       const welcomeTxId = `tx_${Date.now()}_welcome_${cleanId}`;
@@ -555,10 +556,10 @@ export const supabaseDB = {
           sendTelegramMessage(
             refUser.telegram_id,
             `🔔 <b>New Referral Registered!</b>\n\n` +
-              `User <b>${invitedName}</b> (@${user.username || cleanId}) joined using your invite link!\n\n` +
-              `⏳ <b>Reward Status: Pending Channel Tasks</b>\n` +
-              `To receive your <b>+${refReward.toFixed(2)} USDT</b> reward, your referral must join all required Telegram channels in the app.`
-          ).catch(() => {});
+            `User <b>${invitedName}</b> (@${user.username || cleanId}) joined using your invite link!\n\n` +
+            `⏳ <b>Reward Status: Pending Channel Tasks</b>\n` +
+            `To receive your <b>+${refReward.toFixed(2)} USDT</b> reward, your referral must join all required Telegram channels in the app.`
+          ).catch(() => { });
         }
       }
 
@@ -862,7 +863,7 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
-      "SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd FROM system_settings WHERE id = 1"
+      "SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd FROM system_settings WHERE id = 1"
     );
     const row = res.rows[0];
     const defaultTonWallet = process.env.NEXT_PUBLIC_ADMIN_TON_WALLET || process.env.ADMIN_TON_WALLET || "";
@@ -873,6 +874,7 @@ export const supabaseDB = {
         referral_reward_usdt: 0.50,
         min_withdraw: 15.00,
         withdraw_fee: 0.00,
+        ton_withdraw_fee: 0.50,
         prize_pool_usdt: 50000.00,
         withdrawals_enabled: true,
         admin_ton_wallet: defaultTonWallet,
@@ -880,11 +882,14 @@ export const supabaseDB = {
         ton_price_usd: 5.00,
       };
     }
+    const evmFee = row.withdraw_fee_usdt !== null && row.withdraw_fee_usdt !== undefined ? Number(row.withdraw_fee_usdt) : 0.00;
+    const tonFee = row.ton_withdraw_fee_usdt !== null && row.ton_withdraw_fee_usdt !== undefined ? Number(row.ton_withdraw_fee_usdt) : evmFee;
     return {
       welcome_bonus_usdt: Number(row.welcome_bonus_usdt) || 2.00,
       referral_reward_usdt: Number(row.referral_reward_usdt) || 0.50,
       min_withdraw: Number(row.min_withdraw_usdt) || 15.00,
-      withdraw_fee: row.withdraw_fee_usdt !== null && row.withdraw_fee_usdt !== undefined ? Number(row.withdraw_fee_usdt) : 0.00,
+      withdraw_fee: evmFee,
+      ton_withdraw_fee: tonFee,
       prize_pool_usdt: Number(row.prize_pool_usdt) || 50000.00,
       withdrawals_enabled: Number(row.withdrawals_enabled) === 0 ? false : true,
       admin_ton_wallet: row.admin_ton_wallet || defaultTonWallet,
@@ -900,6 +905,7 @@ export const supabaseDB = {
     min_withdraw_usdt?: number;
     withdraw_fee?: number;
     withdraw_fee_usdt?: number;
+    ton_withdraw_fee?: number;
     prize_pool_usdt?: number;
     withdrawals_enabled?: boolean | number;
     admin_ton_wallet?: string;
@@ -913,6 +919,7 @@ export const supabaseDB = {
     const referral = settings.referral_reward_usdt !== undefined ? Math.max(0, Number(settings.referral_reward_usdt)) : current.referral_reward_usdt;
     const minWd = settings.min_withdraw !== undefined ? Math.max(0, Number(settings.min_withdraw)) : (settings.min_withdraw_usdt !== undefined ? Math.max(0, Number(settings.min_withdraw_usdt)) : current.min_withdraw);
     const fee = settings.withdraw_fee !== undefined ? Math.max(0, Number(settings.withdraw_fee)) : (settings.withdraw_fee_usdt !== undefined ? Math.max(0, Number(settings.withdraw_fee_usdt)) : current.withdraw_fee);
+    const tonFee = settings.ton_withdraw_fee !== undefined ? Math.max(0, Number(settings.ton_withdraw_fee)) : (current.ton_withdraw_fee ?? fee);
     const prize = settings.prize_pool_usdt !== undefined ? Math.max(0, Number(settings.prize_pool_usdt)) : current.prize_pool_usdt;
     const wdEnabled = settings.withdrawals_enabled !== undefined
       ? (settings.withdrawals_enabled === false || settings.withdrawals_enabled === 0 ? 0 : 1)
@@ -922,20 +929,21 @@ export const supabaseDB = {
     const tonPrice = settings.ton_price_usd !== undefined ? Math.max(0.01, Number(settings.ton_price_usd)) : (current.ton_price_usd || 5.00);
 
     await pool.query(
-      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
-       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
        ON CONFLICT (id) DO UPDATE SET
          welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
          referral_reward_usdt = EXCLUDED.referral_reward_usdt,
          min_withdraw_usdt = EXCLUDED.min_withdraw_usdt,
          withdraw_fee_usdt = EXCLUDED.withdraw_fee_usdt,
+         ton_withdraw_fee_usdt = EXCLUDED.ton_withdraw_fee_usdt,
          prize_pool_usdt = EXCLUDED.prize_pool_usdt,
          withdrawals_enabled = EXCLUDED.withdrawals_enabled,
          admin_ton_wallet = EXCLUDED.admin_ton_wallet,
          admin_evm_wallet = EXCLUDED.admin_evm_wallet,
          ton_price_usd = EXCLUDED.ton_price_usd,
          updated_at = NOW()`,
-      [welcome, referral, minWd, fee, prize, wdEnabled, adminTon || null, adminEvm || null, tonPrice]
+      [welcome, referral, minWd, fee, tonFee, prize, wdEnabled, adminTon || null, adminEvm || null, tonPrice]
     );
 
     return supabaseDB.getSystemSettings();
@@ -1105,7 +1113,10 @@ export const supabaseDB = {
 
     const amount = Number(user.balance_usdt.toFixed(2));
     const minWithdraw = sysSettings.min_withdraw || 15.0;
-    const effectiveFee = fee !== undefined ? fee : (sysSettings.withdraw_fee || 0.0);
+    const defaultNetFee = feeNetwork === "ton"
+      ? (sysSettings.ton_withdraw_fee ?? sysSettings.withdraw_fee ?? 0.0)
+      : (sysSettings.withdraw_fee ?? 0.0);
+    const effectiveFee = fee !== undefined ? fee : defaultNetFee;
 
     if (amount < minWithdraw) {
       throw new Error(`Minimum withdrawal amount is ${minWithdraw.toFixed(2)} USDT`);
