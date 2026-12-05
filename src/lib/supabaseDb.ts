@@ -226,6 +226,9 @@ async function initSchema(): Promise<void> {
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS withdraw_paused_message TEXT DEFAULT 'Withdrawals start from 20th December.';
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_system INT DEFAULT 0;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_active INT DEFAULT 1;
+      ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_mandatory INT DEFAULT NULL;
+      UPDATE tasks SET is_mandatory = CASE WHEN id IN (107, 108, 109) AND mode = 'join' THEN 1 ELSE 0 END WHERE is_mandatory IS NULL;
+      ALTER TABLE tasks ALTER COLUMN is_mandatory SET DEFAULT 0;
     `);
 
     // Seed master admins from env if configured
@@ -267,20 +270,20 @@ async function initSchema(): Promise<void> {
     const taskCntRes = await client.query("SELECT COUNT(*) as cnt FROM tasks");
     if (Number(taskCntRes.rows[0]?.cnt || 0) === 0) {
       const initialTasks = [
-        [101, "Follow Official Telegram Channel", "daily", 0.25, 5, "link", "https://t.me/ChristmasWalletBot", "Join our official media channel for updates", 0, 1, 0, 1],
-        [102, "Follow & Retweet on X", "daily", 0.30, 5, "link", "https://x.com", "Support us on X (Twitter)", 0, 1, 0, 1],
-        [103, "Watch Short Ads", "daily", 0.10, 5, "ad", null, "Watch short video ads to earn unlimited USDT", 0, 0, 1, 1],
-        [104, "Join Country Guild", "special", 0.50, 5, "guild", null, "Join a country guild to earn this reward", 0, 1, 1, 1],
-        [105, "Visit Sponsors", "partner", 0.20, 5, "popup", null, "Visit sponsor partner offer to earn rewards instantly", 0, 0, 1, 1],
-        [106, "Watch Video Ads", "daily", 0.20, 5, "ad", null, "Watch sponsored video ads to earn 0.20 USDT", 0, 0, 1, 1],
-        [107, "Join Official Airdrop Pro", "special", 0.50, 5, "join", "@officialAirdropPro", "Mandatory channel - join to qualify for referral & daily rewards", 0, 1, 1, 1],
-        [108, "Join Airdrop Disclaimer", "special", 0.50, 5, "join", "@AirdropDisclaimer", "Mandatory disclaimer channel - join to qualify for referral & daily rewards", 0, 1, 1, 1],
-        [109, "Join Airdrop Presents", "special", 0.50, 5, "join", "@Airdrop_Presents", "Mandatory announcements channel - join to qualify for referral & daily rewards", 0, 1, 1, 1],
+        [101, "Follow Official Telegram Channel", "daily", 0.25, 5, "link", "https://t.me/ChristmasWalletBot", "Join our official media channel for updates", 0, 1, 0, 1, 0],
+        [102, "Follow & Retweet on X", "daily", 0.30, 5, "link", "https://x.com", "Support us on X (Twitter)", 0, 1, 0, 1, 0],
+        [103, "Watch Short Ads", "daily", 0.10, 5, "ad", null, "Watch short video ads to earn unlimited USDT", 0, 0, 1, 1, 0],
+        [104, "Join Country Guild", "special", 0.50, 5, "guild", null, "Join a country guild to earn this reward", 0, 1, 1, 1, 0],
+        [105, "Visit Sponsors", "partner", 0.20, 5, "popup", null, "Visit sponsor partner offer to earn rewards instantly", 0, 0, 1, 1, 0],
+        [106, "Watch Video Ads", "daily", 0.20, 5, "ad", null, "Watch sponsored video ads to earn 0.20 USDT", 0, 0, 1, 1, 0],
+        [107, "Join Official Airdrop Pro", "special", 0.50, 5, "join", "@officialAirdropPro", "Mandatory channel - join to access app & daily rewards", 0, 1, 1, 1, 1],
+        [108, "Join Airdrop Disclaimer", "special", 0.50, 5, "join", "@AirdropDisclaimer", "Mandatory disclaimer channel - join to access app & daily rewards", 0, 1, 1, 1, 1],
+        [109, "Join Airdrop Presents", "special", 0.50, 5, "join", "@Airdrop_Presents", "Mandatory announcements channel - join to access app & daily rewards", 0, 1, 1, 1, 1],
       ];
       for (const t of initialTasks) {
         await client.query(
-          `INSERT INTO tasks (id, title, category, reward_usdt, reward_points, mode, url, description, max_ads, total_links, is_system, is_active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          `INSERT INTO tasks (id, title, category, reward_usdt, reward_points, mode, url, description, max_ads, total_links, is_system, is_active, is_mandatory)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            ON CONFLICT (id) DO NOTHING`,
           t
         );
@@ -675,7 +678,14 @@ export const supabaseDB = {
       return { awarded: false };
     }
 
-    const channelRes = await pool.query("SELECT id FROM tasks WHERE mode = 'join' AND (is_active IS NULL OR is_active = 1)");
+    let channelRes = await pool.query(
+      "SELECT id FROM tasks WHERE mode = 'join' AND is_mandatory = 1 AND (is_active IS NULL OR is_active = 1)"
+    );
+    if (channelRes.rows.length === 0) {
+      channelRes = await pool.query(
+        "SELECT id FROM tasks WHERE mode = 'join' AND (is_active IS NULL OR is_active = 1)"
+      );
+    }
     if (channelRes.rows.length === 0) return { awarded: false };
 
     const doneRes = await pool.query("SELECT task_id FROM user_tasks WHERE user_id = $1 AND state = 'done'", [userId]);
@@ -727,6 +737,18 @@ export const supabaseDB = {
       `SELECT t.*,
         (CASE
           WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN 'available'
+          WHEN t.category = 'daily' AND t.mode IN ('join', 'link', 'social') THEN (
+            CASE
+              WHEN (COALESCE(ut.state, 'available') = 'done' AND DATE(ut.updated_at AT TIME ZONE 'UTC') = CURRENT_DATE)
+                OR EXISTS (
+                  SELECT 1 FROM transactions tx
+                  WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+                    AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+                )
+              THEN 'done'
+              ELSE 'available'
+            END
+          )
           WHEN COALESCE(ut.state, 'available') = 'done' THEN 'done'
           WHEN EXISTS (
             SELECT 1 FROM transactions tx
@@ -736,6 +758,18 @@ export const supabaseDB = {
         END) as state,
         (CASE
           WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN 'available'
+          WHEN t.category = 'daily' AND t.mode IN ('join', 'link', 'social') THEN (
+            CASE
+              WHEN (COALESCE(ut.state, 'available') = 'done' AND DATE(ut.updated_at AT TIME ZONE 'UTC') = CURRENT_DATE)
+                OR EXISTS (
+                  SELECT 1 FROM transactions tx
+                  WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+                    AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+                )
+              THEN 'done'
+              ELSE 'available'
+            END
+          )
           WHEN COALESCE(ut.state, 'available') = 'done' THEN 'done'
           WHEN EXISTS (
             SELECT 1 FROM transactions tx
@@ -747,7 +781,8 @@ export const supabaseDB = {
         COALESCE(ut.links_done, 0) as links_done
        FROM tasks t
        LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = $1
-       WHERE t.is_active IS NULL OR t.is_active = 1
+       WHERE (t.is_active IS NULL OR t.is_active = 1)
+         AND (t.is_mandatory IS NULL OR t.is_mandatory = 0)
        ORDER BY t.id ASC`,
       [userId]
     );
@@ -762,6 +797,7 @@ export const supabaseDB = {
       links_done: Number(t.links_done) || 0,
       is_system: Number(t.is_system) || 0,
       is_active: t.is_active === 0 ? 0 : 1,
+      is_mandatory: Number(t.is_mandatory) || 0,
     }));
   },
 
@@ -810,6 +846,44 @@ export const supabaseDB = {
          links_done = 1,
          updated_at = NOW()
        WHERE user_tasks.state != 'done'
+       RETURNING id`,
+      [userId, taskId]
+    );
+    return res.rows.length > 0;
+  },
+
+  claimDailyTask: async (userId: number, taskId: number): Promise<boolean> => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const txTodayRes = await pool.query(
+      `SELECT 1 FROM transactions tx
+       JOIN tasks t ON t.id = $2
+       WHERE tx.user_id = $1
+         AND tx.type = 'task_reward'
+         AND tx.description = t.title
+         AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+       LIMIT 1`,
+      [userId, taskId]
+    );
+    if (txTodayRes.rows.length > 0) {
+      await pool.query(
+        `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
+         VALUES ($1, $2, 'done', 0, 1, NOW())
+         ON CONFLICT (user_id, task_id) DO UPDATE SET state = 'done', links_done = 1, updated_at = NOW()`,
+        [userId, taskId]
+      );
+      return false;
+    }
+
+    const res = await pool.query(
+      `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
+       VALUES ($1, $2, 'done', 0, 1, NOW())
+       ON CONFLICT (user_id, task_id) DO UPDATE SET
+         state = 'done',
+         links_done = 1,
+         updated_at = NOW()
+       WHERE user_tasks.state != 'done'
+          OR DATE(user_tasks.updated_at AT TIME ZONE 'UTC') < CURRENT_DATE
        RETURNING id`,
       [userId, taskId]
     );
@@ -1309,6 +1383,7 @@ export const supabaseDB = {
       total_links: Number(t.total_links) || 1,
       is_system: Number(t.is_system) || 0,
       is_active: t.is_active === 0 ? 0 : 1,
+      is_mandatory: Number(t.is_mandatory) || 0,
     };
   },
 
@@ -1325,6 +1400,37 @@ export const supabaseDB = {
       total_links: Number(t.total_links) || 1,
       is_system: Number(t.is_system) || 0,
       is_active: t.is_active === 0 ? 0 : 1,
+      is_mandatory: Number(t.is_mandatory) || 0,
+    }));
+  },
+
+  getMandatoryJoinChannelsForUser: async (userId: number) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(
+      `SELECT t.*,
+        (
+          COALESCE(ut.state, 'available') = 'done'
+          OR EXISTS (
+            SELECT 1 FROM transactions tx
+            WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+          )
+        ) as already_claimed
+       FROM tasks t
+       LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = $1
+       WHERE t.mode = 'join'
+         AND t.is_mandatory = 1
+         AND (t.is_active IS NULL OR t.is_active = 1)
+       ORDER BY t.id ASC`,
+      [userId]
+    );
+    return res.rows.map((t: any) => ({
+      ...t,
+      id: Number(t.id),
+      reward_usdt: Number(t.reward_usdt) || 0,
+      reward_points: Number(t.reward_points) || 5,
+      is_mandatory: Number(t.is_mandatory) || 0,
+      already_claimed: Boolean(t.already_claimed),
     }));
   },
 
@@ -1340,14 +1446,16 @@ export const supabaseDB = {
     description?: string;
     max_ads?: number;
     total_links?: number;
+    is_mandatory?: number;
   }) => {
     await ensureSchema();
     const pool = getSupabasePool();
     const maxRes = await pool.query("SELECT COALESCE(MAX(id), 100) as max_id FROM tasks");
     const nextId = Number(maxRes.rows[0]?.max_id || 100) + 1;
+    const isMandatory = task.mode === "join" && Number(task.is_mandatory) === 1 ? 1 : 0;
     const res = await pool.query(
-      `INSERT INTO tasks (id, title, category, reward_usdt, reward_points, mode, url, description, max_ads, total_links, is_system, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, 1)
+      `INSERT INTO tasks (id, title, category, reward_usdt, reward_points, mode, url, description, max_ads, total_links, is_system, is_active, is_mandatory)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, 1, $11)
        RETURNING *`,
       [
         nextId,
@@ -1360,6 +1468,7 @@ export const supabaseDB = {
         task.description || "",
         Number(task.max_ads) || 5,
         Number(task.total_links) || 1,
+        isMandatory,
       ]
     );
     return res.rows[0];
@@ -1376,27 +1485,33 @@ export const supabaseDB = {
     max_ads: number;
     total_links: number;
     is_active: number;
+    is_mandatory: number;
   }>) => {
     await ensureSchema();
     const pool = getSupabasePool();
     const existing = await supabaseDB.getTaskById(id);
     if (!existing) throw new Error("Task not found");
+    const nextMode = task.mode ?? existing.mode;
+    const nextMandatory = nextMode === "join"
+      ? (task.is_mandatory !== undefined ? (Number(task.is_mandatory) === 1 ? 1 : 0) : (Number(existing.is_mandatory) || 0))
+      : 0;
     const res = await pool.query(
       `UPDATE tasks SET
-         title = $1, category = $2, reward_usdt = $3, reward_points = $4, mode = $5, url = $6, description = $7, max_ads = $8, total_links = $9, is_active = $10
-       WHERE id = $11
+         title = $1, category = $2, reward_usdt = $3, reward_points = $4, mode = $5, url = $6, description = $7, max_ads = $8, total_links = $9, is_active = $10, is_mandatory = $11
+       WHERE id = $12
        RETURNING *`,
       [
         task.title ?? existing.title,
         task.category ?? existing.category,
         task.reward_usdt !== undefined ? Number(task.reward_usdt) : existing.reward_usdt,
         task.reward_points !== undefined ? Number(task.reward_points) : existing.reward_points,
-        task.mode ?? existing.mode,
+        nextMode,
         task.url !== undefined ? task.url : existing.url,
         task.description !== undefined ? task.description : existing.description,
         task.max_ads !== undefined ? Number(task.max_ads) : existing.max_ads,
         task.total_links !== undefined ? Number(task.total_links) : existing.total_links,
         task.is_active !== undefined ? Number(task.is_active) : existing.is_active,
+        nextMandatory,
         id,
       ]
     );

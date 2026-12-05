@@ -238,9 +238,21 @@ export function useWalletState() {
 
   const [mandatoryChannelsModal, setMandatoryChannelsModal] = useState<{
     isOpen: boolean;
-    channels: Array<{ id: number; title: string; url: string; joinUrl: string }>;
+    mode: "app_access" | "checkin";
+    loading?: boolean;
+    channels: Array<{
+      id: number;
+      title: string;
+      url: string;
+      joinUrl: string;
+      reward_usdt?: number;
+      reward_points?: number;
+      alreadyClaimed?: boolean;
+    }>;
   }>({
     isOpen: false,
+    mode: "checkin",
+    loading: false,
     channels: [],
   });
 
@@ -477,6 +489,26 @@ export function useWalletState() {
             if (data.settings) {
               setSettings(data.settings);
             }
+
+            if (data.requireMandatoryAccess && Array.isArray(data.missingMandatoryChannels) && data.missingMandatoryChannels.length > 0) {
+              setMandatoryChannelsModal({
+                isOpen: true,
+                mode: "app_access",
+                loading: false,
+                channels: data.missingMandatoryChannels,
+              });
+            } else if (Array.isArray(data.newlyRewardedMandatory) && data.newlyRewardedMandatory.length > 0) {
+              const totalUsdt = data.newlyRewardedMandatory.reduce((acc: number, c: any) => acc + (Number(c.reward_usdt) || 0), 0);
+              const totalPts = data.newlyRewardedMandatory.reduce((acc: number, c: any) => acc + (Number(c.reward_points) || 0), 0);
+              if (totalUsdt > 0 || totalPts > 0) {
+                setAlertModal({
+                  isOpen: true,
+                  icon: "🎉",
+                  title: "Channel Reward Added!",
+                  message: `Verified ${data.newlyRewardedMandatory.length} mandatory channel${data.newlyRewardedMandatory.length > 1 ? "s" : ""}! +${totalUsdt.toFixed(2)} USDT${totalPts > 0 ? ` & +${totalPts} pts` : ""} has been added to your wallet.`,
+                });
+              }
+            }
           }
         })
         .catch(() => { });
@@ -555,6 +587,14 @@ export function useWalletState() {
           }
           if (data.countries) setCountries(data.countries);
           if (data.guildMembers) setGuildMembers(data.guildMembers);
+          if (data.requireMandatoryAccess && Array.isArray(data.missingMandatoryChannels) && data.missingMandatoryChannels.length > 0) {
+            setMandatoryChannelsModal({
+              isOpen: true,
+              mode: "app_access",
+              loading: false,
+              channels: data.missingMandatoryChannels,
+            });
+          }
           showToast("Refreshed", "ok");
         }
       })
@@ -562,6 +602,72 @@ export function useWalletState() {
         showToast("Refreshed", "ok");
       });
   }, [showToast, savePersistentData, user.telegram_id]);
+
+  const verifyMandatoryAccess = useCallback(async () => {
+    setMandatoryChannelsModal((prev) => ({ ...prev, loading: true }));
+    const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
+    const initDataString = tg?.initData || "";
+    try {
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "verify_mandatory_access",
+          sessionToken: sessionToken || undefined,
+          initData: initDataString || undefined,
+          telegramId: user.telegram_id ? String(user.telegram_id) : undefined,
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.ok) {
+        if (data.requireMandatoryAccess && Array.isArray(data.missingMandatoryChannels)) {
+          setMandatoryChannelsModal({
+            isOpen: true,
+            mode: "app_access",
+            loading: false,
+            channels: data.missingMandatoryChannels,
+          });
+          showToast(data.error || "Please join all mandatory channels first", "err");
+        } else {
+          setMandatoryChannelsModal((prev) => ({ ...prev, loading: false }));
+          showToast(data.error || "Verification failed", "err");
+        }
+        return;
+      }
+
+      setMandatoryChannelsModal({ isOpen: false, mode: "app_access", loading: false, channels: [] });
+      if (data.user) setUser(data.user);
+      if (data.tasks && Array.isArray(data.tasks)) {
+        const liveTasks = formatTasksList(data.tasks);
+        setTasks(liveTasks);
+        savePersistentData({ tasks: liveTasks, user: data.user, referralStats: data.referralStats });
+      }
+      if (data.transactions && Array.isArray(data.transactions)) setTransactions(data.transactions);
+      if (data.referralStats) setReferralStats(data.referralStats);
+      if (data.countries) setCountries(data.countries);
+      if (data.guildMembers) setGuildMembers(data.guildMembers);
+      if (data.globalLeaderboard) setGlobalLeaderboard(data.globalLeaderboard);
+      if (data.countryLeaderboard) setCountryLeaderboard(data.countryLeaderboard);
+
+      if (Array.isArray(data.newlyRewardedMandatory) && data.newlyRewardedMandatory.length > 0) {
+        const totalUsdt = data.newlyRewardedMandatory.reduce((acc: number, c: any) => acc + (Number(c.reward_usdt) || 0), 0);
+        const totalPts = data.newlyRewardedMandatory.reduce((acc: number, c: any) => acc + (Number(c.reward_points) || 0), 0);
+        triggerConfetti();
+        setAlertModal({
+          isOpen: true,
+          icon: "🎉",
+          title: "Welcome & Reward Added!",
+          message: `You joined all mandatory channels! +${totalUsdt.toFixed(2)} USDT${totalPts > 0 ? ` & +${totalPts} pts` : ""} has been added to your wallet.`,
+        });
+      } else {
+        showToast("Access restored! Welcome back.", "ok");
+      }
+    } catch {
+      setMandatoryChannelsModal((prev) => ({ ...prev, loading: false }));
+      showToast("Network error while verifying", "err");
+    }
+  }, [sessionToken, user.telegram_id, showToast, savePersistentData, triggerConfetti]);
 
   // Auto-sync when switching tabs, focusing window, or on 15s interval
   useEffect(() => {
@@ -685,6 +791,8 @@ export function useWalletState() {
             // Show interactive modal listing all missing channels with direct join links
             setMandatoryChannelsModal({
               isOpen: true,
+              mode: "checkin",
+              loading: false,
               channels: data.missingChannels || (data.mandatoryUrl ? [{
                 id: data.mandatoryTaskId || 107,
                 title: data.mandatoryTitle || "Official Channel",
@@ -699,7 +807,7 @@ export function useWalletState() {
         }
 
         // Successfully claimed & verified in mandatory channels
-        setMandatoryChannelsModal({ isOpen: false, channels: [] });
+        setMandatoryChannelsModal({ isOpen: false, mode: "checkin", loading: false, channels: [] });
         if (data.tasks) {
           const liveTasks = formatTasksList(data.tasks);
           setTasks(liveTasks);
@@ -1435,6 +1543,7 @@ export function useWalletState() {
     alertModal,
     mandatoryChannelsModal,
     setMandatoryChannelsModal,
+    verifyMandatoryAccess,
     setConfettiState,
     setIsJoinModalOpen,
     setWithdrawReview,

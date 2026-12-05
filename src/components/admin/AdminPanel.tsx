@@ -84,6 +84,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     mode: "link",
     url: "",
     description: "",
+    is_mandatory: 0,
   });
 
   // Balance Adjustment State
@@ -328,6 +329,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           ...taskForm,
           reward_usdt: parseFloat(String(taskForm.reward_usdt)) || 0,
           reward_points: parseInt(String(taskForm.reward_points)) || 0,
+          is_mandatory: taskForm.mode === "join" ? (Number(taskForm.is_mandatory) === 1 ? 1 : 0) : 0,
         },
       };
       if (editingTask) payload.id = editingTask.id;
@@ -352,6 +354,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         mode: "link",
         url: "",
         description: "",
+        is_mandatory: 0,
       });
       fetchData();
     } catch (err: any) {
@@ -929,6 +932,44 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                 </div>
               </div>
 
+              {taskForm.mode === "join" && (
+                <div className="p-2.5 rounded-xl bg-[#100706] border border-[#51201B] space-y-1.5">
+                  <label className="text-[11px] text-[#A6B8AE] font-semibold block">
+                    Channel Requirement Type
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTaskForm((prev) => ({ ...prev, is_mandatory: 1 }))}
+                      className={`py-2 px-2.5 rounded-lg text-[11px] font-bold border transition-all text-left ${
+                        taskForm.is_mandatory === 1
+                          ? "bg-amber-500/20 border-amber-400 text-amber-300"
+                          : "bg-[#1C0D0C] border-[#301714] text-[#A6B8AE]"
+                      }`}
+                    >
+                      🔐 Mandatory Access
+                      <span className="block text-[9.5px] font-normal opacity-80 mt-0.5">
+                        Required to enter app & claim daily
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTaskForm((prev) => ({ ...prev, is_mandatory: 0 }))}
+                      className={`py-2 px-2.5 rounded-lg text-[11px] font-bold border transition-all text-left ${
+                        taskForm.is_mandatory !== 1
+                          ? "bg-[#063B2A] border-[#00D884] text-[#00D884]"
+                          : "bg-[#1C0D0C] border-[#301714] text-[#A6B8AE]"
+                      }`}
+                    >
+                      📋 Optional Task
+                      <span className="block text-[9.5px] font-normal opacity-80 mt-0.5">
+                        Shown in Tasks tab to claim once
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Reward USDT</label>
@@ -1254,6 +1295,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                     mode: "link",
                     url: "",
                     description: "",
+                    is_mandatory: 0,
                   });
                   setAdminCheckResult(null);
                   setIsAddingTask(true);
@@ -1276,7 +1318,9 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                           {t.category}
                         </span>
                         <span className={`text-[9px] uppercase px-1.5 py-0.5 rounded font-extrabold ${
-                          t.mode === 'join'
+                          t.mode === 'join' && t.is_mandatory === 1
+                            ? 'bg-amber-950/60 text-amber-300 border border-amber-500/50'
+                            : t.mode === 'join'
                             ? 'bg-[#063B2A] text-[#00D884] border border-[#008F59]'
                             : t.mode === 'guild'
                             ? 'bg-purple-950/60 text-purple-300 border border-purple-500/50'
@@ -1284,7 +1328,13 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                             ? 'bg-amber-950/60 text-amber-300 border border-amber-500/50'
                             : 'bg-[#140807] text-[#38BDF8] border border-[#0284C7]/50'
                         }`}>
-                          {t.mode === 'join' ? 'SEC 1 · JOIN' : t.mode === 'guild' ? 'SEC 2 · GUILD' : t.mode === 'ad' ? 'SEC 2 · AD' : 'SEC 2 · VISIT'}
+                          {t.mode === 'join'
+                            ? (t.is_mandatory === 1 ? 'MANDATORY · ACCESS' : 'OPTIONAL · JOIN')
+                            : t.mode === 'guild'
+                            ? 'GUILD'
+                            : t.mode === 'ad'
+                            ? 'AD'
+                            : 'VISIT'}
                         </span>
                         {t.is_active === 0 ? (
                           <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-[#3A1412] text-[#FF4D55] border border-[#71302A] font-extrabold">
@@ -1336,6 +1386,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                             mode: String(t.mode || "link"),
                             url: String(t.url || ""),
                             description: String(t.description || ""),
+                            is_mandatory: Number(t.is_mandatory) === 1 ? 1 : 0,
                           });
                           setAdminCheckResult(null);
                           setIsAddingTask(true);

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseDB, isAdminTelegramId, verifyTelegramAuth } from "@/lib/supabaseDb";
 import { verifyUserJoinedChannel } from "@/lib/telegram";
+import { verifyMandatoryChannelsForUser } from "@/lib/mandatoryChannels";
 
 export const dynamic = "force-dynamic";
 
@@ -141,6 +142,33 @@ export async function POST(req: Request) {
       });
     }
 
+    if (action === "verify_mandatory_access") {
+      const user = await supabaseDB.getUserById(targetUserId);
+      if (!user) {
+        return NextResponse.json({ ok: false, error: "User not found" }, { status: 404 });
+      }
+      const tgId = user.telegram_id || (telegramId ? String(telegramId) : null);
+      const check = await verifyMandatoryChannelsForUser(targetUserId, tgId);
+      if (!check.passed) {
+        return NextResponse.json({
+          ok: false,
+          requireMandatoryAccess: true,
+          missingMandatoryChannels: check.missingChannels,
+          newlyRewardedMandatory: check.newlyRewarded,
+          error: check.missingChannels.length === 1
+            ? `Please join "${check.missingChannels[0].title}" to unlock the Mini App.`
+            : `Please join all ${check.missingChannels.length} required channels to unlock the Mini App.`,
+        }, { status: 403 });
+      }
+      return NextResponse.json({
+        ok: true,
+        requireMandatoryAccess: false,
+        missingMandatoryChannels: [],
+        newlyRewardedMandatory: check.newlyRewarded,
+        ...(await getStandardPayload(targetUserId)),
+      });
+    }
+
     if (action === "checkin") {
       const user = await supabaseDB.getUserById(targetUserId);
       if (!user) {
@@ -148,63 +176,18 @@ export async function POST(req: Request) {
       }
 
       const tgId = user.telegram_id || (telegramId ? String(telegramId) : null);
-      if (tgId && /^\d+$/.test(String(tgId))) {
-        const allTasks = await supabaseDB.getTasks();
-        const mandatoryTasks = allTasks.filter((t: any) => t.mode === "join" && t.url && (t.is_active === 1 || t.is_active === null));
-        const missingChannels: Array<{ id: number; title: string; url: string; joinUrl: string }> = [];
-
-        for (const task of mandatoryTasks) {
-          const check = await verifyUserJoinedChannel(task.url, tgId);
-          if (!check.isMember) {
-            await supabaseDB.updateUserTask(targetUserId, task.id, "available", 0, 0);
-
-            const cleanUrl = (task.url || "").trim();
-            let joinUrl = cleanUrl;
-            if (cleanUrl.startsWith("@")) {
-              joinUrl = `https://t.me/${cleanUrl.replace("@", "")}`;
-            } else if (!cleanUrl.startsWith("http")) {
-              joinUrl = `https://t.me/${cleanUrl}`;
-            }
-
-            missingChannels.push({
-              id: task.id,
-              title: task.title,
-              url: task.url,
-              joinUrl,
-            });
-          } else {
-            await supabaseDB.updateUserTask(targetUserId, task.id, "done", 0, 1);
-            const txs = await supabaseDB.getUserTransactions(targetUserId);
-            const existingTx = txs.find((t: any) => t.type === "task_reward" && t.description === task.title);
-            if (!existingTx) {
-              const rewardUsdt = Number(task.reward_usdt) || 0.20;
-              const rewardPoints = Number(task.reward_points) || 5;
-              if (rewardUsdt > 0) {
-                await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
-              }
-              if (rewardPoints > 0) {
-                await supabaseDB.addPoints(targetUserId, rewardPoints);
-              }
-            }
-          }
-        }
-
-        if (missingChannels.length === 0) {
-          await supabaseDB.checkAndAwardReferralReward(targetUserId);
-        }
-
-        if (missingChannels.length > 0) {
-          const updatedTasks = await supabaseDB.getUserTasks(targetUserId);
-          return NextResponse.json({
-            ok: false,
-            requireMandatoryChannels: true,
-            missingChannels,
-            tasks: updatedTasks,
-            error: missingChannels.length === 1
-              ? `To claim daily rewards, you must be a member of "${missingChannels[0].title}".`
-              : `To claim daily rewards, you must be a member of all ${missingChannels.length} official channels.`,
-          }, { status: 403 });
-        }
+      const mandatoryCheck = await verifyMandatoryChannelsForUser(targetUserId, tgId);
+      if (!mandatoryCheck.passed) {
+        const updatedTasks = await supabaseDB.getUserTasks(targetUserId);
+        return NextResponse.json({
+          ok: false,
+          requireMandatoryChannels: true,
+          missingChannels: mandatoryCheck.missingChannels,
+          tasks: updatedTasks,
+          error: mandatoryCheck.missingChannels.length === 1
+            ? `To claim daily rewards, you must be a member of "${mandatoryCheck.missingChannels[0].title}".`
+            : `To claim daily rewards, you must be a member of all ${mandatoryCheck.missingChannels.length} official channels.`,
+        }, { status: 403 });
       }
 
       try {
@@ -277,11 +260,16 @@ export async function POST(req: Request) {
         }
         await supabaseDB.checkAndAwardReferralReward(targetUserId);
       } else if (task.mode === "link" || task.mode === "social") {
-        const claimed = await supabaseDB.claimOneTimeTask(targetUserId, task.id);
+        const isDaily = task.category === "daily";
+        const claimed = isDaily
+          ? await supabaseDB.claimDailyTask(targetUserId, task.id)
+          : await supabaseDB.claimOneTimeTask(targetUserId, task.id);
         if (!claimed) {
           return NextResponse.json({
             ok: false,
-            error: "This task reward has already been claimed!",
+            error: isDaily
+              ? "Today's reward for this task has already been claimed! Come back tomorrow."
+              : "This task reward has already been claimed!",
           }, { status: 400 });
         }
 
@@ -353,12 +341,16 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
       }
 
+      const isDaily = task.category === "daily" && Number(task.is_mandatory) !== 1;
       const userTasks = await supabaseDB.getUserTasks(targetUserId);
       const existingUt = userTasks.find((ut: any) => ut.id === task.id);
-      const userTxs = await supabaseDB.getUserTransactions(targetUserId);
-      const existingTx = userTxs.find((t: any) => t.type === "task_reward" && t.description === task.title);
-      if (existingUt && (existingUt.user_state === "done" || existingUt.state === "done") && existingTx) {
-        return NextResponse.json({ ok: false, error: "This channel task has already been completed and rewarded!" }, { status: 400 });
+      if (existingUt && (existingUt.user_state === "done" || existingUt.state === "done")) {
+        return NextResponse.json({
+          ok: false,
+          error: isDaily
+            ? "Today's reward for this channel has already been claimed! Come back tomorrow."
+            : "This channel task has already been completed and rewarded!",
+        }, { status: 400 });
       }
 
       const channel = task.url || data?.channel || "";
@@ -380,17 +372,27 @@ export async function POST(req: Request) {
         });
       }
 
+      const claimed = isDaily
+        ? await supabaseDB.claimDailyTask(targetUserId, Number(taskId))
+        : await supabaseDB.claimOneTimeTask(targetUserId, Number(taskId));
+
+      if (!claimed) {
+        return NextResponse.json({
+          ok: false,
+          error: isDaily
+            ? "Today's reward for this channel has already been claimed!"
+            : "This channel task has already been claimed!",
+        }, { status: 400 });
+      }
+
       const rewardUsdt = Number(task.reward_usdt) || 0.20;
       const rewardPoints = Number(task.reward_points) || 5;
 
-      await supabaseDB.updateUserTask(targetUserId, Number(taskId), "done", 0, 1);
-      if (!existingTx) {
-        if (rewardUsdt > 0) {
-          await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
-        }
-        if (rewardPoints > 0) {
-          await supabaseDB.addPoints(targetUserId, rewardPoints);
-        }
+      if (rewardUsdt > 0) {
+        await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
+      }
+      if (rewardPoints > 0) {
+        await supabaseDB.addPoints(targetUserId, rewardPoints);
       }
 
       await supabaseDB.checkAndAwardReferralReward(targetUserId);
@@ -398,7 +400,7 @@ export async function POST(req: Request) {
       return NextResponse.json({
         ok: true,
         ...(await getStandardPayload(targetUserId)),
-        message: existingTx ? "Channel membership re-verified successfully!" : "Channel membership verified successfully!",
+        message: "Channel membership verified and reward credited!",
       });
     }
 

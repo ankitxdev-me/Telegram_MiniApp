@@ -77,6 +77,7 @@ export interface Task {
   reset_in?: number; // seconds
   is_system?: number;
   is_active?: number;
+  is_mandatory?: number;
 }
 
 export interface Transaction {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseDB, verifyTelegramAuth, isAdminTelegramId } from "@/lib/supabaseDb";
+import { verifyMandatoryChannelsForUser } from "@/lib/mandatoryChannels";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +65,7 @@ export async function POST(req: Request) {
       ref: targetRef,
     });
 
-    await supabaseDB.checkAndAwardReferralReward(registeredUser.id);
+    const mandatoryCheck = await verifyMandatoryChannelsForUser(registeredUser.id, targetTelegramId);
 
     const dbUser = (await supabaseDB.getUserById(registeredUser.id)) || registeredUser;
 
@@ -156,6 +157,9 @@ export async function POST(req: Request) {
       nfts,
       userNfts,
       nftOwners,
+      requireMandatoryAccess: !mandatoryCheck.passed,
+      missingMandatoryChannels: mandatoryCheck.missingChannels,
+      newlyRewardedMandatory: mandatoryCheck.newlyRewarded,
     });
   } catch (err: any) {
     console.error("Auth API error:", err);

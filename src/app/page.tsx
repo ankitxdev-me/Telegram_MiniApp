@@ -64,6 +64,7 @@ export default function CountryWalletApp() {
     alertModal,
     mandatoryChannelsModal,
     setMandatoryChannelsModal,
+    verifyMandatoryAccess,
     setConfettiState,
     setIsJoinModalOpen,
     setWithdrawReview,
@@ -327,13 +328,29 @@ export default function CountryWalletApp() {
 
         <MandatoryChannelsModal
           isOpen={mandatoryChannelsModal.isOpen}
-          onClose={() => setMandatoryChannelsModal((prev) => ({ ...prev, isOpen: false }))}
-          channels={mandatoryChannelsModal.channels}
-          onRetryClaim={() => claimCheckin()}
-          onGoToTasks={() => {
-            setMandatoryChannelsModal((prev) => ({ ...prev, isOpen: false }));
-            setCurrentTab("tasks");
+          mode={mandatoryChannelsModal.mode}
+          loading={mandatoryChannelsModal.loading}
+          onClose={() => {
+            if (mandatoryChannelsModal.mode !== "app_access") {
+              setMandatoryChannelsModal((prev) => ({ ...prev, isOpen: false }));
+            }
           }}
+          channels={mandatoryChannelsModal.channels}
+          onRetryClaim={() => {
+            if (mandatoryChannelsModal.mode === "app_access") {
+              verifyMandatoryAccess();
+            } else {
+              claimCheckin();
+            }
+          }}
+          onGoToTasks={
+            mandatoryChannelsModal.mode === "app_access"
+              ? undefined
+              : () => {
+                  setMandatoryChannelsModal((prev) => ({ ...prev, isOpen: false }));
+                  setCurrentTab("tasks");
+                }
+          }
         />
 
         {/* Master Admin Panel (Only for Verified Admins with Valid Session) */}
