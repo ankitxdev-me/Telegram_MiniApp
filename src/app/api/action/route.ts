@@ -295,7 +295,7 @@ export async function POST(req: Request) {
           await supabaseDB.addPoints(targetUserId, rewardPoints);
         }
         await supabaseDB.checkAndAwardReferralReward(targetUserId);
-      } else if (task.mode === "ad" || task.mode === "popup") {
+      } else if ((task.mode === "ad" || task.mode === "popup") && task.category !== "special") {
         const currentAds = Number(existingUt?.ads_done) || 0;
         if (task.max_ads && Number(task.max_ads) > 0 && currentAds >= Number(task.max_ads)) {
           return NextResponse.json({

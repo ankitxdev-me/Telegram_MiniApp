@@ -49,6 +49,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     ton_withdraw_fee: 0.50,
     prize_pool_usdt: 50000.00,
     withdrawals_enabled: true,
+    withdraw_paused_message: "",
     admin_ton_wallet: "",
     admin_evm_wallet: "",
     ton_price_usd: 5.00,
@@ -571,6 +572,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           ton_withdraw_fee: Number(systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee),
           prize_pool_usdt: Number(systemSettings.prize_pool_usdt),
           withdrawals_enabled: systemSettings.withdrawals_enabled !== false,
+          withdraw_paused_message: systemSettings.withdraw_paused_message ?? "",
           admin_ton_wallet: systemSettings.admin_ton_wallet || "",
           admin_evm_wallet: systemSettings.admin_evm_wallet || "",
           ton_price_usd: Number(systemSettings.ton_price_usd) || 5.0,
@@ -1700,6 +1702,20 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       value={systemSettings.ton_price_usd ?? 5.0}
                       onChange={(e) => setSystemSettings({ ...systemSettings, ton_price_usd: parseFloat(e.target.value) || 5.0 })}
                       className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
+                    />
+                  </div>
+
+                  {/* Admin TON Receiving Wallet */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17] sm:col-span-2">
+                    <label className="text-xs font-bold text-white flex items-center gap-1.5 mb-1">
+                      <span>⏸️</span> Withdrawal Paused Message (Shown when Withdrawals = OFF)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Withdrawals start from 20th December."
+                      value={systemSettings.withdraw_paused_message || ""}
+                      onChange={(e) => setSystemSettings({ ...systemSettings, withdraw_paused_message: e.target.value })}
+                      className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-xs text-white focus:border-[#00D884] outline-none"
                     />
                   </div>
 

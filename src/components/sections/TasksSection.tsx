@@ -53,10 +53,11 @@ export function TasksSection({
 
   // 2. Earn More Section (Section 2: Ads, Visit Links, Checkin, Guilds, etc.)
   const earnTasks = filteredTasks.filter((t) => !isChannelJoinTask(t));
+  const isRepeatableTask = (t: Task) => t.category !== "special" && (t.mode === "ad" || t.mode === "popup");
   const liveEarnTasks = earnTasks
-    .filter((t) => t.state !== "done" || t.mode === "ad" || t.mode === "popup")
+    .filter((t) => t.state !== "done" || isRepeatableTask(t))
     .sort((a, b) => stateOrder[a.state] - stateOrder[b.state]);
-  const doneEarnTasks = earnTasks.filter((t) => t.state === "done" && t.mode !== "ad" && t.mode !== "popup");
+  const doneEarnTasks = earnTasks.filter((t) => t.state === "done" && !isRepeatableTask(t));
 
   const showCheckin = selectedCat === "all" || selectedCat === "daily";
   const hasCountry = !!user.country;

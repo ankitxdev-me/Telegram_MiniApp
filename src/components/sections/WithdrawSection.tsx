@@ -167,7 +167,7 @@ export function WithdrawSection({
 
   let errorMsg = "";
   if (!withdrawalsEnabled) {
-    errorMsg = "Withdrawals are currently paused by the administrator.";
+    errorMsg = settings.withdraw_paused_message || "";
   } else if (balance <= 0) {
     errorMsg = "No balance to withdraw";
   } else if (balance < minWithdraw) {
@@ -239,15 +239,17 @@ export function WithdrawSection({
 
   return (
     <div className="px-4 py-1 pb-6">
-      {/* Admin Paused Banner */}
+      {/* Admin Paused Banner (Dynamic from Supabase system_settings) */}
       {!withdrawalsEnabled && (
-        <div className="mt-2 mb-3 p-3.5 rounded-[16px] bg-amber-500/15 border border-amber-500/40 flex items-center gap-3 animate-fadeUp">
+        <div className="mt-2 mb-3 p-3.5 rounded-[16px] bg-[var(--card2)] border border-amber-500/45 flex items-center gap-3 animate-fadeUp">
           <span className="text-[22px]">⏸️</span>
           <div>
-            <div className="text-[13.5px] font-black text-amber-300">Withdrawals Temporarily Paused</div>
-            <div className="text-[11.5px] text-amber-200/80 font-medium">
-              Payouts are currently paused by admin. Your balance is safe and will be available once resumed.
-            </div>
+            <div className="text-[13.5px] font-black text-amber-300">Withdrawals Paused</div>
+            {settings.withdraw_paused_message && (
+              <div className="text-[12px] text-[var(--text)] font-semibold mt-0.5">
+                {settings.withdraw_paused_message}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -275,25 +277,26 @@ export function WithdrawSection({
       </div>
 
       <form onSubmit={handleSubmit}>
-        {/* 2. Connect Wallet (Single Unified Button - No Manual Input) */}
+        {/* 2. Connect Wallet (Single Unified Button - Matching Theme) */}
         <div className="flex items-center justify-between mt-5 mx-0.5 mb-2.5">
           <div className="text-[16px] font-extrabold text-[var(--text)]">Payout Wallet</div>
-          <span className="text-[10.5px] font-black px-2 py-0.5 rounded-full bg-[#0098EA]/15 text-[#5AC8FA] border border-[#0098EA]/30">
+          <span className="text-[10.5px] font-black px-2.5 py-0.5 rounded-full bg-[rgba(0,216,132,0.12)] text-[var(--g)] border border-[rgba(0,216,132,0.35)]">
             Direct Wallet Only
           </span>
         </div>
 
         {!activeWalletAddress ? (
-          <button
+          <Button
             type="button"
+            variant="dark"
             onClick={() => setIsWalletModalOpen(true)}
-            className="w-full py-3.5 px-4 rounded-[16px] bg-gradient-to-r from-[#0098EA] to-[#00D884] text-white font-black text-[14.5px] shadow-[0_4px_18px_rgba(0,152,234,0.3)] flex items-center justify-center gap-2.5 active:scale-[0.98] transition-all"
+            className="w-full py-3.5 px-4 border border-[#71302A] hover:border-[var(--g)] flex items-center justify-center gap-2.5"
           >
-            <span className="text-[18px]">🔗</span>
+            <span className="text-[17px]">🔗</span>
             <span>Connect Your Wallet</span>
-          </button>
+          </Button>
         ) : (
-          <div className="p-3.5 rounded-[16px] bg-[#140807] border-[1.5px] border-emerald-500/45 space-y-2.5">
+          <div className="card-base p-3.5 rounded-[16px] border border-[rgba(0,216,132,0.45)] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-black text-[var(--g)] uppercase flex items-center gap-1">
                 <span>✓</span>
@@ -307,7 +310,7 @@ export function WithdrawSection({
                 <button
                   type="button"
                   onClick={() => setIsWalletModalOpen(true)}
-                  className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-[var(--card2)] text-[#5AC8FA] border border-[#51201B]"
+                  className="text-[10.5px] font-bold px-2.5 py-0.5 rounded-lg bg-[var(--card2)] text-[var(--g)] border border-[#51201B] hover:border-[var(--g)]"
                 >
                   Switch
                 </button>
@@ -317,14 +320,14 @@ export function WithdrawSection({
                     if (selectedNetwork === "ton") disconnectTon();
                     else disconnectEvm();
                   }}
-                  className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/30"
+                  className="text-[10.5px] font-bold px-2.5 py-0.5 rounded-lg bg-[var(--card2)] text-[var(--danger)] border border-[#51201B]"
                 >
                   Disconnect
                 </button>
               </div>
             </div>
 
-            <div className="text-[12.5px] font-mono font-bold text-white break-all">
+            <div className="text-[12.5px] font-mono font-bold text-[var(--text)] break-all">
               {activeWalletAddress}
             </div>
 
@@ -333,8 +336,10 @@ export function WithdrawSection({
                 <button
                   type="button"
                   onClick={() => setSelectedNetwork("ton")}
-                  className={`flex-1 py-1 rounded-lg text-[11px] font-bold ${
-                    selectedNetwork === "ton" ? "bg-[#0098EA] text-white" : "bg-[var(--card2)] text-[var(--muted)]"
+                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    selectedNetwork === "ton"
+                      ? "bg-[var(--g)] text-[var(--gtxt)] border-[var(--g)]"
+                      : "bg-[var(--card2)] text-[var(--muted)] border-[#51201B]"
                   }`}
                 >
                   Use TON ({shortAddr(tonAddress)})
@@ -342,8 +347,10 @@ export function WithdrawSection({
                 <button
                   type="button"
                   onClick={() => setSelectedNetwork("evm")}
-                  className={`flex-1 py-1 rounded-lg text-[11px] font-bold ${
-                    selectedNetwork === "evm" ? "bg-[var(--g)] text-[var(--gtxt)]" : "bg-[var(--card2)] text-[var(--muted)]"
+                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold border ${
+                    selectedNetwork === "evm"
+                      ? "bg-[var(--g)] text-[var(--gtxt)] border-[var(--g)]"
+                      : "bg-[var(--card2)] text-[var(--muted)] border-[#51201B]"
                   }`}
                 >
                   Use EVM ({shortAddr(evmAddress)})
@@ -353,7 +360,7 @@ export function WithdrawSection({
 
             {/* EVM Network Picker (BSC / Ethereum / Polygon) */}
             {selectedNetwork === "evm" && (
-              <div className="pt-1.5 border-t border-[#301714]">
+              <div className="pt-2 border-t border-[#51201B]">
                 <div className="text-[10px] font-bold text-[var(--muted)] uppercase mb-1.5">
                   Select Fee Network
                 </div>
@@ -380,10 +387,10 @@ export function WithdrawSection({
 
         {/* Verification Fee Notice */}
         {activeFeeUsd > 0 && (
-          <div className="card-base p-3.5 mt-3.5 rounded-[16px] border border-[#0098EA]/35 bg-[#0098EA]/5">
+          <div className="card-base p-3.5 mt-3.5 rounded-[16px] border border-[#51201B]">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[12.5px] font-black text-white">Wallet Verification Fee</span>
-              <span className="text-[12.5px] font-black text-[#5AC8FA]">
+              <span className="text-[12.5px] font-black text-[var(--text)]">Wallet Verification Fee</span>
+              <span className="text-[12.5px] font-black text-[var(--g)]">
                 ${fmtU(activeFeeUsd)} ≈ {formatCrypto(activeFeeInToken)} {activeSymbol}
               </span>
             </div>

@@ -223,6 +223,7 @@ async function initSchema(): Promise<void> {
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_evm_wallet TEXT DEFAULT NULL;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_price_usd NUMERIC(10, 4) DEFAULT 5.00;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_withdraw_fee_usdt NUMERIC(10, 2) DEFAULT NULL;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS withdraw_paused_message TEXT DEFAULT 'Withdrawals start from 20th December.';
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_system INT DEFAULT 0;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_active INT DEFAULT 1;
     `);
@@ -724,8 +725,24 @@ export const supabaseDB = {
     const pool = getSupabasePool();
     const res = await pool.query(
       `SELECT t.*,
-        (CASE WHEN t.mode = 'ad' OR t.mode = 'popup' THEN 'available' ELSE COALESCE(ut.state, 'available') END) as state,
-        (CASE WHEN t.mode = 'ad' OR t.mode = 'popup' THEN 'available' ELSE COALESCE(ut.state, 'available') END) as user_state,
+        (CASE
+          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN 'available'
+          WHEN COALESCE(ut.state, 'available') = 'done' THEN 'done'
+          WHEN EXISTS (
+            SELECT 1 FROM transactions tx
+            WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+          ) THEN 'done'
+          ELSE COALESCE(ut.state, 'available')
+        END) as state,
+        (CASE
+          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN 'available'
+          WHEN COALESCE(ut.state, 'available') = 'done' THEN 'done'
+          WHEN EXISTS (
+            SELECT 1 FROM transactions tx
+            WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+          ) THEN 'done'
+          ELSE COALESCE(ut.state, 'available')
+        END) as user_state,
         COALESCE(ut.ads_done, 0) as ads_done,
         COALESCE(ut.links_done, 0) as links_done
        FROM tasks t
@@ -766,6 +783,25 @@ export const supabaseDB = {
   claimOneTimeTask: async (userId: number, taskId: number): Promise<boolean> => {
     await ensureSchema();
     const pool = getSupabasePool();
+    // Double protection: check if a task_reward transaction already exists for this task title
+    const txDupRes = await pool.query(
+      `SELECT 1 FROM transactions tx
+       JOIN tasks t ON t.id = $2
+       WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+       LIMIT 1`,
+      [userId, taskId]
+    );
+    if (txDupRes.rows.length > 0) {
+      // Ensure user_tasks is synced to 'done' and reject duplicate claim
+      await pool.query(
+        `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
+         VALUES ($1, $2, 'done', 0, 1, NOW())
+         ON CONFLICT (user_id, task_id) DO UPDATE SET state = 'done', links_done = 1, updated_at = NOW()`,
+        [userId, taskId]
+      );
+      return false;
+    }
+
     const res = await pool.query(
       `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
        VALUES ($1, $2, 'done', 0, 1, NOW())
@@ -887,7 +923,7 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
-      "SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd FROM system_settings WHERE id = 1"
+      "SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd FROM system_settings WHERE id = 1"
     );
     const row = res.rows[0];
     const defaultTonWallet = process.env.NEXT_PUBLIC_ADMIN_TON_WALLET || process.env.ADMIN_TON_WALLET || "";
@@ -901,6 +937,7 @@ export const supabaseDB = {
         ton_withdraw_fee: 0.50,
         prize_pool_usdt: 50000.00,
         withdrawals_enabled: true,
+        withdraw_paused_message: "Withdrawals start from 20th December.",
         admin_ton_wallet: defaultTonWallet,
         admin_evm_wallet: defaultEvmWallet,
         ton_price_usd: 5.00,
@@ -916,6 +953,7 @@ export const supabaseDB = {
       ton_withdraw_fee: tonFee,
       prize_pool_usdt: Number(row.prize_pool_usdt) || 50000.00,
       withdrawals_enabled: Number(row.withdrawals_enabled) === 0 ? false : true,
+      withdraw_paused_message: row.withdraw_paused_message !== null && row.withdraw_paused_message !== undefined ? String(row.withdraw_paused_message) : "",
       admin_ton_wallet: row.admin_ton_wallet || defaultTonWallet,
       admin_evm_wallet: row.admin_evm_wallet || defaultEvmWallet,
       ton_price_usd: Number(row.ton_price_usd) || 5.00,
@@ -932,6 +970,7 @@ export const supabaseDB = {
     ton_withdraw_fee?: number;
     prize_pool_usdt?: number;
     withdrawals_enabled?: boolean | number;
+    withdraw_paused_message?: string;
     admin_ton_wallet?: string;
     admin_evm_wallet?: string;
     ton_price_usd?: number;
@@ -948,13 +987,14 @@ export const supabaseDB = {
     const wdEnabled = settings.withdrawals_enabled !== undefined
       ? (settings.withdrawals_enabled === false || settings.withdrawals_enabled === 0 ? 0 : 1)
       : (current.withdrawals_enabled ? 1 : 0);
+    const pausedMsg = settings.withdraw_paused_message !== undefined ? String(settings.withdraw_paused_message).trim() : (current.withdraw_paused_message ?? "");
     const adminTon = settings.admin_ton_wallet !== undefined ? String(settings.admin_ton_wallet).trim() : (current.admin_ton_wallet || "");
     const adminEvm = settings.admin_evm_wallet !== undefined ? String(settings.admin_evm_wallet).trim() : (current.admin_evm_wallet || "");
     const tonPrice = settings.ton_price_usd !== undefined ? Math.max(0.01, Number(settings.ton_price_usd)) : (current.ton_price_usd || 5.00);
 
     await pool.query(
-      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
-       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
        ON CONFLICT (id) DO UPDATE SET
          welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
          referral_reward_usdt = EXCLUDED.referral_reward_usdt,
@@ -963,11 +1003,12 @@ export const supabaseDB = {
          ton_withdraw_fee_usdt = EXCLUDED.ton_withdraw_fee_usdt,
          prize_pool_usdt = EXCLUDED.prize_pool_usdt,
          withdrawals_enabled = EXCLUDED.withdrawals_enabled,
+         withdraw_paused_message = EXCLUDED.withdraw_paused_message,
          admin_ton_wallet = EXCLUDED.admin_ton_wallet,
          admin_evm_wallet = EXCLUDED.admin_evm_wallet,
          ton_price_usd = EXCLUDED.ton_price_usd,
          updated_at = NOW()`,
-      [welcome, referral, minWd, fee, tonFee, prize, wdEnabled, adminTon || null, adminEvm || null, tonPrice]
+      [welcome, referral, minWd, fee, tonFee, prize, wdEnabled, pausedMsg, adminTon || null, adminEvm || null, tonPrice]
     );
 
     return supabaseDB.getSystemSettings();
@@ -1132,7 +1173,7 @@ export const supabaseDB = {
     const sysSettings = await supabaseDB.getSystemSettings();
 
     if (!sysSettings.withdrawals_enabled) {
-      throw new Error("Withdrawals are currently paused by the administrator. Please check back later.");
+      throw new Error(sysSettings.withdraw_paused_message || "Withdrawals are currently paused.");
     }
 
     const amount = Number(user.balance_usdt.toFixed(2));

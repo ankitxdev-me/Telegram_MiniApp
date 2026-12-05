@@ -253,6 +253,7 @@ export async function POST(req: Request) {
         ton_withdraw_fee: body.ton_withdraw_fee !== undefined ? Number(body.ton_withdraw_fee) : undefined,
         prize_pool_usdt: body.prize_pool_usdt !== undefined ? Number(body.prize_pool_usdt) : undefined,
         withdrawals_enabled: body.withdrawals_enabled !== undefined ? body.withdrawals_enabled : undefined,
+        withdraw_paused_message: body.withdraw_paused_message !== undefined ? String(body.withdraw_paused_message) : undefined,
         admin_ton_wallet: body.admin_ton_wallet !== undefined ? String(body.admin_ton_wallet) : undefined,
         admin_evm_wallet: body.admin_evm_wallet !== undefined ? String(body.admin_evm_wallet) : undefined,
         ton_price_usd: body.ton_price_usd !== undefined ? Number(body.ton_price_usd) : undefined,
