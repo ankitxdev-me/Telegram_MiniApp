@@ -12,7 +12,7 @@ interface AdminPanelProps {
 }
 
 export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: AdminPanelProps) {
-  const [activeTab, setActiveTab] = useState<"stats" | "tasks" | "streak" | "settings" | "withdrawals" | "nfts" | "users" | "admins" | "broadcast">("stats");
+  const [activeTab, setActiveTab] = useState<"stats" | "tasks" | "streak" | "settings" | "withdrawals" | "nfts" | "users" | "admins" | "promos" | "broadcast">("stats");
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<any>(null);
   const [tasks, setTasks] = useState<any[]>([]);
@@ -24,6 +24,14 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
 
   // Admins & Team Management State
   const [adminsList, setAdminsList] = useState<any[]>([]);
+  const [promosList, setPromosList] = useState<any[]>([]);
+  const [promoForm, setPromoForm] = useState({
+    code: "",
+    reward_usdt: "0.50",
+    reward_points: "0",
+    max_claims: "50",
+  });
+  const [isCreatingPromo, setIsCreatingPromo] = useState(false);
   const [isAddingAdmin, setIsAddingAdmin] = useState(false);
   const [adminForm, setAdminForm] = useState({
     telegram_id: "",
@@ -251,6 +259,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
       }
       if (activeTab === "users") setUsersList(data.users);
       if (activeTab === "admins") setAdminsList(data.admins || []);
+      if (activeTab === "promos") setPromosList(data.promos || []);
       if (activeTab === "broadcast") {
         setBroadcastRecipients(data.totalUsers ?? 0);
       }
@@ -1168,6 +1177,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           { id: "nfts", label: "NFTs", icon: "🖼️" },
           { id: "users", label: "Users", icon: "👥" },
           { id: "admins", label: "Admins", icon: "🛡️" },
+          { id: "promos", label: "Promos", icon: "🎟️" },
           { id: "broadcast", label: "Broadcast", icon: "📢" },
         ].map((tab) => (
           <button
@@ -2919,6 +2929,235 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                   </>
                 )}
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB: PROMO CODES ================= */}
+        {activeTab === "promos" && (
+          <div className="space-y-4 animate-fadeUp">
+            <div className="p-4 rounded-2xl bg-[#21100F] border border-[#51201B] space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">🎟️ Generate Promo Code</h3>
+                  <p className="text-[11px] text-[#A6B8AE]">
+                    Users claim via <code className="text-[#00D884]">/claim CODE</code> in the Telegram bot. Expires automatically after reaching max claims.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Promo Code</label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={promoForm.code}
+                      onChange={(e) => setPromoForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))}
+                      placeholder="e.g. XMAS50"
+                      className="flex-1 px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white font-mono uppercase focus:outline-none focus:border-[#00D884]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rand = "XMAS" + Math.random().toString(36).substring(2, 7).toUpperCase();
+                        setPromoForm((p) => ({ ...p, code: rand }));
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-[#301714] border border-[#71302A] text-[11px] font-bold text-[#FFC247] hover:text-white active:scale-95"
+                    >
+                      🎲 Random
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">USDT</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={promoForm.reward_usdt}
+                      onChange={(e) => setPromoForm((p) => ({ ...p, reward_usdt: e.target.value }))}
+                      placeholder="0.50"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Points</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={promoForm.reward_points}
+                      onChange={(e) => setPromoForm((p) => ({ ...p, reward_points: e.target.value }))}
+                      placeholder="0"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Max Users</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={promoForm.max_claims}
+                      onChange={(e) => setPromoForm((p) => ({ ...p, max_claims: e.target.value }))}
+                      placeholder="50"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isCreatingPromo || !promoForm.code.trim()}
+                onClick={async () => {
+                  setIsCreatingPromo(true);
+                  try {
+                    const res = await fetch("/api/admin", {
+                      method: "POST",
+                      headers: getHeaders(),
+                      body: JSON.stringify({
+                        action: "create_promo",
+                        sessionToken: sessionToken || undefined,
+                        code: promoForm.code.trim(),
+                        reward_usdt: parseFloat(promoForm.reward_usdt) || 0,
+                        reward_points: parseInt(promoForm.reward_points, 10) || 0,
+                        max_claims: parseInt(promoForm.max_claims, 10) || 50,
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!data.ok) throw new Error(data.error);
+                    showToast(data.message || "Promo created!");
+                    setPromoForm({ code: "", reward_usdt: "0.50", reward_points: "0", max_claims: "50" });
+                    fetchData();
+                  } catch (err: any) {
+                    showToast(err.message, "error");
+                  } finally {
+                    setIsCreatingPromo(false);
+                  }
+                }}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#00D884] to-[#008F59] text-[#041A11] font-extrabold text-xs shadow-md active:scale-98 disabled:opacity-50"
+              >
+                {isCreatingPromo ? "Creating..." : "🎟️ Create Promo Code"}
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {promosList.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-[#21100F] border border-[#51201B] text-center text-xs text-[#A6B8AE]">
+                  No promo codes created yet. Create one above!
+                </div>
+              ) : (
+                promosList.map((p) => {
+                  const isExpired = p.used_count >= p.max_claims;
+                  const pct = Math.min(100, Math.round((p.used_count / Math.max(1, p.max_claims)) * 100));
+                  return (
+                    <div key={p.id} className="p-3.5 rounded-2xl bg-[#21100F] border border-[#51201B] space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-black font-mono text-white tracking-wider">{p.code}</span>
+                            {isExpired ? (
+                              <span className="text-[9px] uppercase px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-extrabold">
+                                Expired ({p.used_count}/{p.max_claims})
+                              </span>
+                            ) : p.is_active === 0 ? (
+                              <span className="text-[9px] uppercase px-2 py-0.5 rounded bg-[#3A1412] text-[#FF4D55] border border-[#71302A] font-extrabold">
+                                Disabled
+                              </span>
+                            ) : (
+                              <span className="text-[9px] uppercase px-2 py-0.5 rounded bg-[#063B2A] text-[#00D884] border border-[#008F59] font-extrabold">
+                                Active ({p.used_count}/{p.max_claims})
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#A6B8AE] mt-0.5">
+                            Command: <code className="text-sky-300">/claim {p.code}</code>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-xs font-extrabold text-[#00D884]">+{Number(p.reward_usdt).toFixed(2)} USDT</div>
+                          {Number(p.reward_points) > 0 && (
+                            <div className="text-[10px] text-[#FFC247] font-semibold">+{p.reward_points} pts</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="w-full h-1.5 rounded-full bg-[#100706] overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${isExpired ? "bg-amber-400" : "bg-[#00D884]"}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(`/claim ${p.code}`);
+                            showToast(`Copied "/claim ${p.code}"`);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#140807] border border-[#51201B] text-sky-300 font-bold hover:border-sky-400"
+                        >
+                          📋 Copy /claim
+                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch("/api/admin", {
+                                  method: "POST",
+                                  headers: getHeaders(),
+                                  body: JSON.stringify({
+                                    action: "toggle_promo",
+                                    sessionToken: sessionToken || undefined,
+                                    id: p.id,
+                                    is_active: p.is_active === 0 ? 1 : 0,
+                                  }),
+                                });
+                                const data = await res.json();
+                                if (!data.ok) throw new Error(data.error);
+                                fetchData();
+                              } catch (err: any) {
+                                showToast(err.message, "error");
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#301714] text-xs font-bold text-[#A6B8AE] hover:text-white border border-[#51201B]"
+                          >
+                            {p.is_active === 0 ? "Enable" : "Disable"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch("/api/admin", {
+                                  method: "POST",
+                                  headers: getHeaders(),
+                                  body: JSON.stringify({
+                                    action: "delete_promo",
+                                    sessionToken: sessionToken || undefined,
+                                    id: p.id,
+                                  }),
+                                });
+                                const data = await res.json();
+                                if (!data.ok) throw new Error(data.error);
+                                showToast("Promo deleted");
+                                fetchData();
+                              } catch (err: any) {
+                                showToast(err.message, "error");
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#421411] text-xs font-bold text-[#FF4D55] hover:bg-[#FF4D55] hover:text-white"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         )}

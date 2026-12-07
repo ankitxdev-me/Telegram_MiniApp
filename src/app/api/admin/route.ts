@@ -132,6 +132,11 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: true, nfts, orders });
     }
 
+    if (tab === "promos") {
+      const promos = await supabaseDB.adminGetPromos();
+      return NextResponse.json({ ok: true, promos });
+    }
+
     if (tab === "broadcast") {
       const userIds = await supabaseDB.getAllTelegramIds();
       return NextResponse.json({
@@ -228,6 +233,39 @@ export async function POST(req: Request) {
       try {
         await supabaseDB.adminDeleteTask(Number(body.id));
         return NextResponse.json({ ok: true, message: "Task deleted successfully" });
+      } catch (err: any) {
+        return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
+      }
+    }
+
+    // 1.5 Promo Code Management (Admin Only)
+    if (action === "create_promo") {
+      try {
+        const promo = await supabaseDB.adminCreatePromo({
+          code: String(body.code || ""),
+          reward_usdt: Number(body.reward_usdt) || 0,
+          reward_points: body.reward_points !== undefined ? Number(body.reward_points) : 0,
+          max_claims: body.max_claims !== undefined ? Number(body.max_claims) : 50,
+        });
+        return NextResponse.json({ ok: true, promo, message: `Promo code ${promo.code} created!` });
+      } catch (err: any) {
+        return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
+      }
+    }
+
+    if (action === "toggle_promo") {
+      try {
+        const promo = await supabaseDB.adminTogglePromo(Number(body.id), body.is_active !== undefined ? Number(body.is_active) : 1);
+        return NextResponse.json({ ok: true, promo });
+      } catch (err: any) {
+        return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
+      }
+    }
+
+    if (action === "delete_promo") {
+      try {
+        await supabaseDB.adminDeletePromo(Number(body.id));
+        return NextResponse.json({ ok: true, message: "Promo code deleted" });
       } catch (err: any) {
         return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
       }

@@ -230,6 +230,67 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    // Promo Code Claim Command: /claim <CODE>
+    if (/^\/claim(?:@\w+)?(\s+.*|$)/i.test(text)) {
+      const rawCode = text.replace(/^\/claim(?:@\w+)?\s*/i, "").trim();
+      const appBtn = {
+        inline_keyboard: [
+          [
+            {
+              text: "🚀 Open Christmas Wallet",
+              web_app: { url: appUrl },
+            },
+          ],
+        ],
+      };
+
+      if (!rawCode) {
+        await callTelegram("sendMessage", {
+          chat_id: chatId,
+          text:
+            `🎁 <b>Claim a Promo Code</b>\n\n` +
+            `To claim your reward, send:\n` +
+            `<code>/claim YOUR_CODE</code>\n\n` +
+            `<i>Example:</i> <code>/claim XMAS50</code>`,
+          parse_mode: "HTML",
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      const claimRes = await supabaseDB.claimPromoCode(String(from.id), rawCode);
+      if (!claimRes.ok) {
+        const title =
+          claimRes.reason === "expired"
+            ? "❌ <b>All Rewards Claimed Already!</b>"
+            : claimRes.reason === "already_claimed"
+            ? "⚠️ <b>Already Claimed</b>"
+            : claimRes.reason === "not_registered"
+            ? "👋 <b>Activate Wallet First</b>"
+            : "❌ <b>Invalid Promo Code</b>";
+
+        await callTelegram("sendMessage", {
+          chat_id: chatId,
+          text: `${title}\n\n${escapeHtml(claimRes.error || "Unable to claim promo code.")}`,
+          parse_mode: "HTML",
+          reply_markup: claimRes.reason === "not_registered" ? appBtn : undefined,
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      await callTelegram("sendMessage", {
+        chat_id: chatId,
+        text:
+          `🎉 <b>Promo Code Claimed!</b>\n\n` +
+          `🏷️ <b>Code:</b> <code>${escapeHtml(claimRes.code || rawCode.toUpperCase())}</code>\n` +
+          `💰 <b>Reward Added:</b> +${(claimRes.reward_usdt || 0).toFixed(2)} USDT${(claimRes.reward_points || 0) > 0 ? ` (+${claimRes.reward_points} pts)` : ""}\n` +
+          `📊 <b>Claims Used:</b> ${claimRes.used_count}/${claimRes.max_claims}\n\n` +
+          `<i>Added directly to your Christmas Wallet balance!</i> 🚀`,
+        parse_mode: "HTML",
+        reply_markup: appBtn,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
     if (text.startsWith("/start")) {
       const parts = text.split(" ");
       const ref = parts.length > 1 && parts[1].startsWith("ref_") ? parts[1].replace("ref_", "") : (parts[1] || null);

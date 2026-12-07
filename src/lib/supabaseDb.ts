@@ -212,6 +212,25 @@ async function initSchema(): Promise<void> {
         purchased_at TIMESTAMPTZ DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS promo_codes (
+        id BIGSERIAL PRIMARY KEY,
+        code TEXT UNIQUE NOT NULL,
+        reward_usdt NUMERIC(12, 2) NOT NULL DEFAULT 0.50,
+        reward_points INT NOT NULL DEFAULT 0,
+        max_claims INT NOT NULL DEFAULT 50,
+        used_count INT NOT NULL DEFAULT 0,
+        is_active INT NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS promo_claims (
+        id BIGSERIAL PRIMARY KEY,
+        promo_id BIGINT NOT NULL REFERENCES promo_codes(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        claimed_at TIMESTAMPTZ DEFAULT NOW(),
+        UNIQUE(promo_id, user_id)
+      );
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS evm_wallet TEXT DEFAULT NULL;
@@ -1164,13 +1183,13 @@ export const supabaseDB = {
     const pool = getSupabasePool();
     const res = await pool.query(`
       SELECT u.id, u.username, u.first_name, u.last_name, u.country_code, u.balance_usdt,
-        (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) as referrals,
+        (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id AND r.referral_reward_paid = 1) as referrals,
         (CASE
-          WHEN (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) = 0 THEN 0
+          WHEN (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id AND r.referral_reward_paid = 1) = 0 THEN 0
           ELSE COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0)
         END) as earned_usdt
       FROM users u
-      ORDER BY referrals DESC, u.balance_usdt DESC
+      ORDER BY referrals DESC, earned_usdt DESC, u.balance_usdt DESC
       LIMIT 20
     `);
     return res.rows.map((u: any, index: number) => ({
@@ -1188,14 +1207,14 @@ export const supabaseDB = {
     const pool = getSupabasePool();
     const res = await pool.query(
       `SELECT u.id, u.username, u.first_name, u.last_name, u.country_code, u.balance_usdt,
-        (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) as referrals,
+        (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id AND r.referral_reward_paid = 1) as referrals,
         (CASE
-          WHEN (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) = 0 THEN 0
+          WHEN (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id AND r.referral_reward_paid = 1) = 0 THEN 0
           ELSE COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0)
         END) as earned_usdt
        FROM users u
        WHERE u.country_code = $1
-       ORDER BY referrals DESC, u.balance_usdt DESC
+       ORDER BY referrals DESC, earned_usdt DESC, u.balance_usdt DESC
        LIMIT 20`,
       [countryCode]
     );
@@ -1472,6 +1491,204 @@ export const supabaseDB = {
       ]
     );
     return res.rows[0];
+  },
+
+  adminGetPromos: async () => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query("SELECT * FROM promo_codes ORDER BY id DESC");
+    return res.rows.map((p: any) => ({
+      ...p,
+      id: Number(p.id),
+      reward_usdt: Number(p.reward_usdt) || 0,
+      reward_points: Number(p.reward_points) || 0,
+      max_claims: Number(p.max_claims) || 50,
+      used_count: Number(p.used_count) || 0,
+      is_active: Number(p.is_active) === 0 ? 0 : 1,
+    }));
+  },
+
+  adminCreatePromo: async (input: {
+    code: string;
+    reward_usdt: number;
+    reward_points?: number;
+    max_claims?: number;
+  }) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const cleanCode = String(input.code || "").trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,32}$/.test(cleanCode)) {
+      throw new Error("Promo code must be 3-32 characters (letters, numbers, _ or -).");
+    }
+    const rewardUsdt = Math.max(0, Number(input.reward_usdt) || 0);
+    const rewardPoints = Math.max(0, parseInt(String(input.reward_points || 0), 10) || 0);
+    if (rewardUsdt <= 0 && rewardPoints <= 0) {
+      throw new Error("Promo reward must be greater than 0.");
+    }
+    const maxClaims = Math.max(1, parseInt(String(input.max_claims || 50), 10) || 50);
+
+    const existing = await pool.query("SELECT id FROM promo_codes WHERE UPPER(code) = $1", [cleanCode]);
+    if (existing.rows.length > 0) {
+      throw new Error(`Promo code "${cleanCode}" already exists.`);
+    }
+
+    const res = await pool.query(
+      `INSERT INTO promo_codes (code, reward_usdt, reward_points, max_claims, used_count, is_active)
+       VALUES ($1, $2, $3, $4, 0, 1)
+       RETURNING *`,
+      [cleanCode, rewardUsdt, rewardPoints, maxClaims]
+    );
+    const p = res.rows[0];
+    return {
+      ...p,
+      id: Number(p.id),
+      reward_usdt: Number(p.reward_usdt) || 0,
+      reward_points: Number(p.reward_points) || 0,
+      max_claims: Number(p.max_claims) || 50,
+      used_count: Number(p.used_count) || 0,
+      is_active: Number(p.is_active) === 0 ? 0 : 1,
+    };
+  },
+
+  adminTogglePromo: async (id: number, isActive: number) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(
+      "UPDATE promo_codes SET is_active = $1 WHERE id = $2 RETURNING *",
+      [isActive === 0 ? 0 : 1, id]
+    );
+    if (res.rows.length === 0) throw new Error("Promo code not found");
+    return res.rows[0];
+  },
+
+  adminDeletePromo: async (id: number) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    await pool.query("DELETE FROM promo_codes WHERE id = $1", [id]);
+  },
+
+  claimPromoCode: async (
+    telegramId: string,
+    rawCode: string
+  ): Promise<{
+    ok: boolean;
+    reason?: "not_registered" | "not_found" | "already_claimed" | "expired";
+    error?: string;
+    code?: string;
+    reward_usdt?: number;
+    reward_points?: number;
+    used_count?: number;
+    max_claims?: number;
+  }> => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const cleanCode = String(rawCode || "").trim().toUpperCase();
+    if (!cleanCode) {
+      return { ok: false, reason: "not_found", error: "Please provide a promo code." };
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const userRes = await client.query(
+        "SELECT id, country_code FROM users WHERE telegram_id = $1 FOR UPDATE",
+        [String(telegramId)]
+      );
+      if (userRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          reason: "not_registered",
+          error: "Please open Christmas Wallet Mini App first to activate your account.",
+        };
+      }
+      const user = userRes.rows[0];
+      const userId = Number(user.id);
+
+      const promoRes = await client.query(
+        "SELECT * FROM promo_codes WHERE UPPER(code) = $1 FOR UPDATE",
+        [cleanCode]
+      );
+      if (promoRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return { ok: false, reason: "not_found", error: "Invalid promo code. Please check and try again." };
+      }
+      const promo = promoRes.rows[0];
+      const promoId = Number(promo.id);
+      const maxClaims = Number(promo.max_claims) || 50;
+      const usedCount = Number(promo.used_count) || 0;
+
+      const dupRes = await client.query(
+        "SELECT 1 FROM promo_claims WHERE promo_id = $1 AND user_id = $2",
+        [promoId, userId]
+      );
+      if (dupRes.rows.length > 0) {
+        await client.query("ROLLBACK");
+        return { ok: false, reason: "already_claimed", error: "You have already claimed this promo code!" };
+      }
+
+      if (Number(promo.is_active) !== 1 || usedCount >= maxClaims) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          reason: "expired",
+          error: "All the rewards are claimed already! This promo code has expired.",
+        };
+      }
+
+      await client.query(
+        "INSERT INTO promo_claims (promo_id, user_id) VALUES ($1, $2)",
+        [promoId, userId]
+      );
+      await client.query(
+        "UPDATE promo_codes SET used_count = used_count + 1 WHERE id = $1",
+        [promoId]
+      );
+
+      const rewardUsdt = Number(promo.reward_usdt) || 0;
+      const rewardPoints = Number(promo.reward_points) || 0;
+
+      if (rewardUsdt > 0) {
+        const txId = `tx_${Date.now()}_promo_${promoId}_${userId}`;
+        await client.query(
+          "INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES ($1, $2, 'promo_reward', $3, $4)",
+          [txId, userId, rewardUsdt, `Promo code: ${promo.code}`]
+        );
+        await client.query(
+          "UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2",
+          [rewardUsdt, userId]
+        );
+      }
+
+      if (rewardPoints > 0) {
+        await client.query(
+          "UPDATE users SET country_points = country_points + $1 WHERE id = $2",
+          [rewardPoints, userId]
+        );
+        if (user.country_code) {
+          await client.query(
+            "UPDATE countries SET points = points + $1 WHERE code = $2",
+            [rewardPoints, user.country_code]
+          );
+        }
+      }
+
+      await client.query("COMMIT");
+      return {
+        ok: true,
+        code: promo.code,
+        reward_usdt: rewardUsdt,
+        reward_points: rewardPoints,
+        used_count: usedCount + 1,
+        max_claims: maxClaims,
+      };
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   },
 
   adminUpdateTask: async (id: number, task: Partial<{
