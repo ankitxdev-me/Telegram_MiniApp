@@ -41,11 +41,20 @@ export function CountrySection({
       if (foreignMembers[code] !== undefined) return;
 
       setLoadingCode(code);
+      let storedSession: string | null = null;
+      try {
+        storedSession = localStorage.getItem("cw_session");
+      } catch { }
+      const tg = typeof window !== "undefined" ? (window as any).Telegram?.WebApp : null;
+      const initDataString = tg?.initData || "";
+
       fetch("/api/action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "get_country_members",
+          sessionToken: storedSession || undefined,
+          initData: initDataString || undefined,
           telegramId: user.telegram_id,
           data: { countryCode: code },
         }),
@@ -90,8 +99,9 @@ export function CountrySection({
     );
     filteredCountries = [...startsWithMatches, ...containsMatches];
   } else {
-    // When not searching: show Top 10 leading countries!
-    filteredCountries = countries.slice(0, 10);
+    // When not searching: show all countries that have members, ranked by points & members
+    const activeWithMembers = countries.filter((c) => c.members > 0);
+    filteredCountries = activeWithMembers.length > 0 ? activeWithMembers : countries.slice(0, 10);
   }
 
   return (

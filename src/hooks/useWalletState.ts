@@ -53,7 +53,7 @@ function formatTasksList(rawTasks: any[]): Task[] {
       state: (isRepeatable ? "available" : (st.user_state || st.state || "available")) as TaskState,
       url: st.url || undefined,
       description: st.description || "",
-      max_ads: Number(st.max_ads) || 5,
+      max_ads: (st.mode === "ad" || st.mode === "popup") ? 0 : (Number(st.max_ads) || 0),
       ads_done: Number(st.ads_done) || 0,
       total_links: Number(st.total_links) || 1,
       links_done: Number(st.links_done) || 0,
@@ -515,10 +515,13 @@ export function useWalletState() {
     } catch { }
   }, []);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((message: string, type: "ok" | "err" | "" = "") => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToastMessage({ message, type });
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToastMessage(null);
+      toastTimerRef.current = null;
     }, 3000);
   }, []);
 
@@ -906,14 +909,13 @@ export function useWalletState() {
 
         playPromise
           .then((completed) => {
-            setIsAdPlaying(false);
-
             if (!completed) {
+              setIsAdPlaying(false);
               showToast("Ad/offer was not completed — finish it to earn.", "err");
               return;
             }
 
-            // Call server to award verified ad task
+            // Call server to award verified ad task (keep isAdPlaying locked until request completes)
             fetch("/api/action", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -952,6 +954,9 @@ export function useWalletState() {
               })
               .catch(() => {
                 showToast("Network error rewarding ad.", "err");
+              })
+              .finally(() => {
+                setIsAdPlaying(false);
               });
           })
           .catch(() => {

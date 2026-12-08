@@ -285,13 +285,6 @@ export async function POST(req: Request) {
         await supabaseDB.checkAndAwardReferralReward(targetUserId);
       } else if ((task.mode === "ad" || task.mode === "popup") && task.category !== "special") {
         const currentAds = Number(existingUt?.ads_done) || 0;
-        if (task.max_ads && Number(task.max_ads) > 0 && currentAds >= Number(task.max_ads)) {
-          return NextResponse.json({
-            ok: false,
-            error: "Maximum daily limit reached for this task.",
-          }, { status: 400 });
-        }
-
         const rewardUsdt = Number(task.reward_usdt) || (task.mode === "popup" ? 0.20 : 0.10);
         const rewardPoints = Number(task.reward_points) || 5;
 

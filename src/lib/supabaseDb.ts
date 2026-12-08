@@ -248,6 +248,8 @@ async function initSchema(): Promise<void> {
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_mandatory INT DEFAULT NULL;
       UPDATE tasks SET is_mandatory = CASE WHEN id IN (107, 108, 109) AND mode = 'join' THEN 1 ELSE 0 END WHERE is_mandatory IS NULL;
       ALTER TABLE tasks ALTER COLUMN is_mandatory SET DEFAULT 0;
+      UPDATE tasks SET max_ads = 0 WHERE mode IN ('ad', 'popup') AND (max_ads IS NULL OR max_ads > 0);
+      ALTER TABLE tasks ALTER COLUMN max_ads SET DEFAULT 0;
     `);
 
     // Seed master admins from env if configured
@@ -1166,7 +1168,7 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
-      "SELECT id, username, first_name, last_name, country_points FROM users WHERE country_code = $1 ORDER BY country_points DESC LIMIT 20",
+      "SELECT id, username, first_name, last_name, country_points FROM users WHERE country_code = $1 ORDER BY country_points DESC, id ASC",
       [countryCode]
     );
     return res.rows.map((u: any, index: number) => ({
@@ -1485,7 +1487,7 @@ export const supabaseDB = {
         task.mode || "link",
         task.url || null,
         task.description || "",
-        Number(task.max_ads) || 5,
+        Number(task.max_ads) || 0,
         Number(task.total_links) || 1,
         isMandatory,
       ]
