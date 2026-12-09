@@ -82,7 +82,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       eth
         .request({ method: "eth_chainId" })
         .then((cid: string) => setEvmChain(chainHexToKey(cid)))
-        .catch(() => {});
+        .catch(() => { });
 
       const handleAccountsChanged = (accounts: string[]) => {
         setEvmAddress(accounts && accounts.length > 0 ? accounts[0] : null);
@@ -278,7 +278,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
           method: "wallet_switchEthereumChain",
           params: [{ chainId: targetChain.idHex }],
         });
-      } catch {}
+      } catch { }
 
       // Convert native coin amount (18 decimals) cleanly to wei hex
       const scaledUnits = BigInt(Math.max(1, Math.round(amountCoin * 1e8)));

@@ -231,6 +231,11 @@ async function initSchema(): Promise<void> {
         UNIQUE(promo_id, user_id)
       );
 
+      CREATE TABLE IF NOT EXISTS processed_telegram_updates (
+        update_id BIGINT PRIMARY KEY,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS evm_wallet TEXT DEFAULT NULL;
@@ -1567,6 +1572,17 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     await pool.query("DELETE FROM promo_codes WHERE id = $1", [id]);
+  },
+
+  claimTelegramUpdateId: async (updateId: number): Promise<boolean> => {
+    if (!updateId || !Number.isFinite(updateId)) return true;
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(
+      "INSERT INTO processed_telegram_updates (update_id) VALUES ($1) ON CONFLICT (update_id) DO NOTHING RETURNING update_id",
+      [updateId]
+    );
+    return res.rows.length > 0;
   },
 
   claimPromoCode: async (

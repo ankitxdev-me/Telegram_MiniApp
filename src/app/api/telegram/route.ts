@@ -106,6 +106,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    // Deduplicate Telegram update_id so webhook retries never re-trigger broadcasts or commands
+    if (update.update_id) {
+      const isNewUpdate = await supabaseDB.claimTelegramUpdateId(Number(update.update_id));
+      if (!isNewUpdate) {
+        return NextResponse.json({ ok: true, duplicate: true });
+      }
+    }
+
     const msg = update.message;
     const text: string = (msg.text || msg.caption || "").trim();
     const chatId = msg.chat.id;
@@ -190,36 +198,40 @@ export async function POST(req: Request) {
 
       let sent = 0;
       let failed = 0;
+      const BATCH_SIZE = 20;
 
-      for (const tid of userIds) {
-        try {
-          let res;
-          if (photoFileId) {
-            res = await callTelegram("sendPhoto", {
-              chat_id: tid,
-              photo: photoFileId,
-              caption: broadcastContent || undefined,
-              parse_mode: "HTML",
-              reply_markup: appBtn,
-            });
-          } else {
-            res = await callTelegram("sendMessage", {
+      for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
+        const batch = userIds.slice(i, i + BATCH_SIZE);
+        const results = await Promise.allSettled(
+          batch.map((tid) => {
+            if (photoFileId) {
+              return callTelegram("sendPhoto", {
+                chat_id: tid,
+                photo: photoFileId,
+                caption: broadcastContent || undefined,
+                parse_mode: "HTML",
+                reply_markup: appBtn,
+              });
+            }
+            return callTelegram("sendMessage", {
               chat_id: tid,
               text: broadcastContent,
               parse_mode: "HTML",
               reply_markup: appBtn,
             });
-          }
+          })
+        );
 
-          if (res && res.ok) {
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value && r.value.ok) {
             sent++;
           } else {
             failed++;
           }
-        } catch {
-          failed++;
         }
-        await new Promise((r) => setTimeout(r, 35));
+        if (i + BATCH_SIZE < userIds.length) {
+          await new Promise((r) => setTimeout(r, 800));
+        }
       }
 
       await callTelegram("sendMessage", {
