@@ -2,19 +2,23 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
-import { Task, TaskCategory, DailyCheckin, User } from "@/types";
+import { Task, TaskCategory, DailyCheckin, User, Settings } from "@/types";
 import { StreakTracker } from "@/components/ui/StreakTracker";
 import { TaskRow } from "@/components/ui/TaskRow";
 import { Button } from "@/components/ui/Button";
+import { AdsgramTaskCard } from "@/components/interactions/AdsgramTaskCard";
 import { fmtU } from "@/lib/utils";
 
 interface TasksSectionProps {
   user: User;
+  settings?: Settings;
   tasks: Task[];
   checkin: DailyCheckin;
   categories: TaskCategory[];
   onTaskAction: (task: Task, e: React.MouseEvent<HTMLButtonElement>) => void;
   onClaimCheckin: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onAdsgramReward?: () => void;
+  showToast?: (message: string, type?: "ok" | "err" | "") => void;
   visitingTasks?: Record<number, number>;
 }
 
@@ -33,11 +37,14 @@ export function isChannelJoinTask(task: Task): boolean {
 
 export function TasksSection({
   user,
+  settings,
   tasks,
   checkin,
   categories,
   onTaskAction,
   onClaimCheckin,
+  onAdsgramReward,
+  showToast,
   visitingTasks = {},
 }: TasksSectionProps) {
   const [selectedCat, setSelectedCat] = useState<string>("all");
@@ -138,6 +145,15 @@ export function TasksSection({
                 </div>
               );
             })()}
+
+            {/* Adsgram Dynamic Partner Task (auto-hides if disabled or no tasks allocated) */}
+            {settings && onAdsgramReward && showToast && (selectedCat === "all" || selectedCat === "partner") && (
+              <AdsgramTaskCard
+                settings={settings}
+                onRewardCompleted={onAdsgramReward}
+                showToast={showToast}
+              />
+            )}
 
             {/* Live Tasks */}
             {liveTasks.map((task) => (

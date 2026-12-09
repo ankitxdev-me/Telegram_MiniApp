@@ -248,6 +248,11 @@ async function initSchema(): Promise<void> {
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_price_usd NUMERIC(10, 4) DEFAULT 5.00;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_withdraw_fee_usdt NUMERIC(10, 2) DEFAULT NULL;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS withdraw_paused_message TEXT DEFAULT 'Withdrawals start from 20th December.';
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS adsgram_task_enabled INT DEFAULT 1;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS adsgram_task_block_id TEXT DEFAULT 'task-64636';
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS adsgram_task_reward_usdt NUMERIC(10, 2) DEFAULT 0.20;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS adsgram_task_reward_points INT DEFAULT 10;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS referral_reward_points INT DEFAULT 0;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_system INT DEFAULT 0;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_active INT DEFAULT 1;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_mandatory INT DEFAULT NULL;
@@ -732,7 +737,11 @@ export const supabaseDB = {
 
     const sysSettings = await supabaseDB.getSystemSettings();
     const rewardUsdt = sysSettings.referral_reward_usdt || 0.50;
+    const referralPoints = Math.max(0, Number(sysSettings.referral_reward_points) || 0);
     await pool.query("UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2", [rewardUsdt, Number(referrer.id)]);
+    if (referralPoints > 0) {
+      await supabaseDB.addPoints(Number(referrer.id), referralPoints);
+    }
 
     const txId = `tx_${Date.now()}_ref_${user.id}`;
     const userNameDisplay = user.username ? `@${user.username}` : (user.first_name || `User #${user.telegram_id}`);
@@ -741,11 +750,12 @@ export const supabaseDB = {
       [txId, Number(referrer.id), rewardUsdt, `Referral reward for ${userNameDisplay} joining all channels`]
     );
 
+    const ptsText = referralPoints > 0 ? ` &amp; <b>+${referralPoints} Guild Points</b>` : "";
     const botMessage =
       `🎉 <b>Referral Reward Credited!</b>\n\n` +
       `Your referral <b>${user.first_name || user.username || "User"}</b> (${userNameDisplay}) has joined all required Telegram channels!\n\n` +
-      `💰 <b>+${rewardUsdt.toFixed(2)} USDT</b> has been added to your wallet balance! 🚀\n` +
-      `Open your Mini App to check your updated balance.`;
+      `💰 <b>+${rewardUsdt.toFixed(2)} USDT</b>${ptsText} ${referralPoints > 0 ? "have" : "has"} been added to your account! 🚀\n` +
+      `Open your Mini App to check your updated balance${referralPoints > 0 ? " and guild rank" : ""}.`;
 
     await sendTelegramMessage(String(referrer.telegram_id), botMessage);
 
@@ -1023,7 +1033,7 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
-      "SELECT welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd FROM system_settings WHERE id = 1"
+      "SELECT welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, adsgram_task_enabled, adsgram_task_block_id, adsgram_task_reward_usdt, adsgram_task_reward_points FROM system_settings WHERE id = 1"
     );
     const row = res.rows[0];
     const defaultTonWallet = process.env.NEXT_PUBLIC_ADMIN_TON_WALLET || process.env.ADMIN_TON_WALLET || "";
@@ -1032,6 +1042,7 @@ export const supabaseDB = {
       return {
         welcome_bonus_usdt: 2.00,
         referral_reward_usdt: 0.50,
+        referral_reward_points: 0,
         min_withdraw: 15.00,
         withdraw_fee: 0.00,
         ton_withdraw_fee: 0.50,
@@ -1041,6 +1052,10 @@ export const supabaseDB = {
         admin_ton_wallet: defaultTonWallet,
         admin_evm_wallet: defaultEvmWallet,
         ton_price_usd: 5.00,
+        adsgram_task_enabled: true,
+        adsgram_task_block_id: "task-64636",
+        adsgram_task_reward_usdt: 0.20,
+        adsgram_task_reward_points: 10,
       };
     }
     const evmFee = row.withdraw_fee_usdt !== null && row.withdraw_fee_usdt !== undefined ? Number(row.withdraw_fee_usdt) : 0.00;
@@ -1048,6 +1063,7 @@ export const supabaseDB = {
     return {
       welcome_bonus_usdt: Number(row.welcome_bonus_usdt) || 2.00,
       referral_reward_usdt: Number(row.referral_reward_usdt) || 0.50,
+      referral_reward_points: row.referral_reward_points !== null && row.referral_reward_points !== undefined ? Number(row.referral_reward_points) : 0,
       min_withdraw: Number(row.min_withdraw_usdt) || 15.00,
       withdraw_fee: evmFee,
       ton_withdraw_fee: tonFee,
@@ -1057,12 +1073,17 @@ export const supabaseDB = {
       admin_ton_wallet: row.admin_ton_wallet || defaultTonWallet,
       admin_evm_wallet: row.admin_evm_wallet || defaultEvmWallet,
       ton_price_usd: Number(row.ton_price_usd) || 5.00,
+      adsgram_task_enabled: Number(row.adsgram_task_enabled) === 0 ? false : true,
+      adsgram_task_block_id: row.adsgram_task_block_id !== null && row.adsgram_task_block_id !== undefined ? String(row.adsgram_task_block_id) : "task-64636",
+      adsgram_task_reward_usdt: row.adsgram_task_reward_usdt !== null && row.adsgram_task_reward_usdt !== undefined ? Number(row.adsgram_task_reward_usdt) : 0.20,
+      adsgram_task_reward_points: row.adsgram_task_reward_points !== null && row.adsgram_task_reward_points !== undefined ? Number(row.adsgram_task_reward_points) : 10,
     };
   },
 
   updateSystemSettings: async (settings: {
     welcome_bonus_usdt?: number;
     referral_reward_usdt?: number;
+    referral_reward_points?: number;
     min_withdraw?: number;
     min_withdraw_usdt?: number;
     withdraw_fee?: number;
@@ -1074,12 +1095,17 @@ export const supabaseDB = {
     admin_ton_wallet?: string;
     admin_evm_wallet?: string;
     ton_price_usd?: number;
+    adsgram_task_enabled?: boolean | number;
+    adsgram_task_block_id?: string;
+    adsgram_task_reward_usdt?: number;
+    adsgram_task_reward_points?: number;
   }) => {
     await ensureSchema();
     const pool = getSupabasePool();
     const current = await supabaseDB.getSystemSettings();
     const welcome = settings.welcome_bonus_usdt !== undefined ? Math.max(0, Number(settings.welcome_bonus_usdt)) : current.welcome_bonus_usdt;
     const referral = settings.referral_reward_usdt !== undefined ? Math.max(0, Number(settings.referral_reward_usdt)) : current.referral_reward_usdt;
+    const referralPts = settings.referral_reward_points !== undefined ? Math.max(0, parseInt(String(settings.referral_reward_points), 10) || 0) : (current.referral_reward_points ?? 0);
     const minWd = settings.min_withdraw !== undefined ? Math.max(0, Number(settings.min_withdraw)) : (settings.min_withdraw_usdt !== undefined ? Math.max(0, Number(settings.min_withdraw_usdt)) : current.min_withdraw);
     const fee = settings.withdraw_fee !== undefined ? Math.max(0, Number(settings.withdraw_fee)) : (settings.withdraw_fee_usdt !== undefined ? Math.max(0, Number(settings.withdraw_fee_usdt)) : current.withdraw_fee);
     const tonFee = settings.ton_withdraw_fee !== undefined ? Math.max(0, Number(settings.ton_withdraw_fee)) : (current.ton_withdraw_fee ?? fee);
@@ -1091,13 +1117,20 @@ export const supabaseDB = {
     const adminTon = settings.admin_ton_wallet !== undefined ? String(settings.admin_ton_wallet).trim() : (current.admin_ton_wallet || "");
     const adminEvm = settings.admin_evm_wallet !== undefined ? String(settings.admin_evm_wallet).trim() : (current.admin_evm_wallet || "");
     const tonPrice = settings.ton_price_usd !== undefined ? Math.max(0.01, Number(settings.ton_price_usd)) : (current.ton_price_usd || 5.00);
+    const adsgramEnabled = settings.adsgram_task_enabled !== undefined
+      ? (settings.adsgram_task_enabled === false || settings.adsgram_task_enabled === 0 ? 0 : 1)
+      : (current.adsgram_task_enabled !== false ? 1 : 0);
+    const adsgramBlockId = settings.adsgram_task_block_id !== undefined ? String(settings.adsgram_task_block_id).trim() : (current.adsgram_task_block_id ?? "task-64636");
+    const adsgramUsdt = settings.adsgram_task_reward_usdt !== undefined ? Math.max(0, Number(settings.adsgram_task_reward_usdt)) : (current.adsgram_task_reward_usdt ?? 0.20);
+    const adsgramPts = settings.adsgram_task_reward_points !== undefined ? Math.max(0, parseInt(String(settings.adsgram_task_reward_points), 10) || 0) : (current.adsgram_task_reward_points ?? 10);
 
     await pool.query(
-      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
-       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, adsgram_task_enabled, adsgram_task_block_id, adsgram_task_reward_usdt, adsgram_task_reward_points, updated_at)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
        ON CONFLICT (id) DO UPDATE SET
          welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
          referral_reward_usdt = EXCLUDED.referral_reward_usdt,
+         referral_reward_points = EXCLUDED.referral_reward_points,
          min_withdraw_usdt = EXCLUDED.min_withdraw_usdt,
          withdraw_fee_usdt = EXCLUDED.withdraw_fee_usdt,
          ton_withdraw_fee_usdt = EXCLUDED.ton_withdraw_fee_usdt,
@@ -1107,11 +1140,56 @@ export const supabaseDB = {
          admin_ton_wallet = EXCLUDED.admin_ton_wallet,
          admin_evm_wallet = EXCLUDED.admin_evm_wallet,
          ton_price_usd = EXCLUDED.ton_price_usd,
+         adsgram_task_enabled = EXCLUDED.adsgram_task_enabled,
+         adsgram_task_block_id = EXCLUDED.adsgram_task_block_id,
+         adsgram_task_reward_usdt = EXCLUDED.adsgram_task_reward_usdt,
+         adsgram_task_reward_points = EXCLUDED.adsgram_task_reward_points,
          updated_at = NOW()`,
-      [welcome, referral, minWd, fee, tonFee, prize, wdEnabled, pausedMsg, adminTon || null, adminEvm || null, tonPrice]
+      [welcome, referral, referralPts, minWd, fee, tonFee, prize, wdEnabled, pausedMsg, adminTon || null, adminEvm || null, tonPrice, adsgramEnabled, adsgramBlockId || "task-64636", adsgramUsdt, adsgramPts]
     );
 
     return supabaseDB.getSystemSettings();
+  },
+
+  rewardAdsgramTask: async (useridRaw: string): Promise<{ ok: boolean; skipped?: boolean; reward_usdt?: number; reward_points?: number }> => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const settings = await supabaseDB.getSystemSettings();
+    if (!settings.adsgram_task_enabled) {
+      return { ok: true, skipped: true };
+    }
+
+    const cleanId = String(useridRaw || "").trim();
+    if (!cleanId) return { ok: false };
+
+    let userRes = await pool.query("SELECT id FROM users WHERE telegram_id = $1", [cleanId]);
+    if (userRes.rows.length === 0 && /^\d+$/.test(cleanId)) {
+      userRes = await pool.query("SELECT id FROM users WHERE id = $1", [Number(cleanId)]);
+    }
+    if (userRes.rows.length === 0) return { ok: false };
+
+    const userId = Number(userRes.rows[0].id);
+
+    // Prevent duplicate S2S callback within 5 seconds
+    const recentRes = await pool.query(
+      "SELECT 1 FROM transactions WHERE user_id = $1 AND type = 'adsgram_task' AND created_at > NOW() - INTERVAL '5 seconds' LIMIT 1",
+      [userId]
+    );
+    if (recentRes.rows.length > 0) {
+      return { ok: true, skipped: true };
+    }
+
+    const rewardUsdt = Math.max(0, Number(settings.adsgram_task_reward_usdt ?? 0.20));
+    const rewardPoints = Math.max(0, Number(settings.adsgram_task_reward_points ?? 10));
+
+    if (rewardUsdt > 0) {
+      await supabaseDB.addTransaction(userId, "adsgram_task", rewardUsdt, "Adsgram Partner Task");
+    }
+    if (rewardPoints > 0) {
+      await supabaseDB.addPoints(userId, rewardPoints);
+    }
+
+    return { ok: true, reward_usdt: rewardUsdt, reward_points: rewardPoints };
   },
 
   joinCountry: async (userId: number, countryCode: string, countryName: string) => {

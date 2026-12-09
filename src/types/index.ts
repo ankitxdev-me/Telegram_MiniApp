@@ -25,6 +25,7 @@ export interface Settings {
   withdraw_fee: number;
   ton_withdraw_fee?: number;
   referral_reward_usdt: number;
+  referral_reward_points?: number;
   welcome_bonus_usdt?: number;
   prize_pool_usdt?: number;
   withdrawals_enabled?: boolean;
@@ -32,6 +33,10 @@ export interface Settings {
   admin_ton_wallet?: string;
   admin_evm_wallet?: string;
   ton_price_usd?: number;
+  adsgram_task_enabled?: boolean;
+  adsgram_task_block_id?: string;
+  adsgram_task_reward_usdt?: number;
+  adsgram_task_reward_points?: number;
 }
 
 export interface TaskCategory {

@@ -188,11 +188,14 @@ export default function CountryWalletApp() {
           >
             <TasksSection
               user={user}
+              settings={settings}
               tasks={tasks}
               checkin={checkin}
               categories={categories}
               onTaskAction={handleTaskAction}
               onClaimCheckin={claimCheckin}
+              onAdsgramReward={refreshAll}
+              showToast={showToast}
               visitingTasks={visitingTasks}
             />
           </div>

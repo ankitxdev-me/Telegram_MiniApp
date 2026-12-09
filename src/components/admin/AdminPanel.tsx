@@ -75,6 +75,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
   const [systemSettings, setSystemSettings] = useState<any>({
     welcome_bonus_usdt: 2.00,
     referral_reward_usdt: 0.50,
+    referral_reward_points: 0,
     min_withdraw: 15.00,
     withdraw_fee: 0.50,
     ton_withdraw_fee: 0.50,
@@ -282,7 +283,10 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
       if (activeTab === "settings") {
         if (data.settings) setSystemSettings(data.settings);
       }
-      if (activeTab === "tasks") setTasks(data.tasks);
+      if (activeTab === "tasks") {
+        setTasks(data.tasks || []);
+        if (data.settings) setSystemSettings(data.settings);
+      }
       if (activeTab === "withdrawals") setWithdrawals(data.withdrawals);
       if (activeTab === "nfts") {
         setNftsList(data.nfts || []);
@@ -618,6 +622,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           action: "update_settings",
           welcome_bonus_usdt: Number(systemSettings.welcome_bonus_usdt),
           referral_reward_usdt: Number(systemSettings.referral_reward_usdt),
+          referral_reward_points: Number(systemSettings.referral_reward_points ?? 0),
           min_withdraw: Number(systemSettings.min_withdraw),
           withdraw_fee: Number(systemSettings.withdraw_fee),
           ton_withdraw_fee: Number(systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee),
@@ -1601,6 +1606,119 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
               </button>
             </div>
 
+            {/* Adsgram Task Control Card */}
+            <div className="p-3.5 rounded-2xl bg-[#21100F] border border-[#00D884]/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                    <span>⚡ Adsgram Partner Task</span>
+                    <span className={`text-[9px] uppercase px-1.5 py-0.5 rounded font-extrabold ${
+                      systemSettings.adsgram_task_enabled !== false
+                        ? "bg-[#063B2A] text-[#00D884] border border-[#008F59]"
+                        : "bg-[#3A1412] text-[#FF4D55] border border-[#71302A]"
+                    }`}>
+                      {systemSettings.adsgram_task_enabled !== false ? "Enabled" : "Hidden"}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-[#A6B8AE]">
+                    Auto-hides if Adsgram has no tasks, or disable manually anytime.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextEnabled = systemSettings.adsgram_task_enabled === false;
+                    try {
+                      const res = await fetch("/api/admin", {
+                        method: "POST",
+                        headers: getHeaders(),
+                        body: JSON.stringify({
+                          action: "update_settings",
+                          sessionToken: sessionToken || undefined,
+                          adsgram_task_enabled: nextEnabled ? 1 : 0,
+                        }),
+                      });
+                      const data = await res.json();
+                      if (!data.ok) throw new Error(data.error);
+                      setSystemSettings(data.settings);
+                      onSettingsUpdated?.(data.settings);
+                      showToast(nextEnabled ? "Adsgram Task Enabled!" : "Adsgram Task Hidden!");
+                    } catch (err: any) {
+                      showToast(err.message, "error");
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all ${
+                    systemSettings.adsgram_task_enabled !== false
+                      ? "bg-[#421411] text-[#FF4D55] border border-[#71302A] hover:bg-[#FF4D55] hover:text-white"
+                      : "bg-[#063B2A] text-[#00D884] border border-[#008F59]"
+                  }`}
+                >
+                  {systemSettings.adsgram_task_enabled !== false ? "Disable" : "Enable"}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[10px] text-[#A6B8AE] font-semibold block mb-1">Block ID</label>
+                  <input
+                    type="text"
+                    value={systemSettings.adsgram_task_block_id ?? "task-64636"}
+                    onChange={(e) => setSystemSettings((s: any) => ({ ...s, adsgram_task_block_id: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#100706] border border-[#51201B] text-xs text-white font-mono focus:outline-none focus:border-[#00D884]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-[#A6B8AE] font-semibold block mb-1">Reward USDT</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={systemSettings.adsgram_task_reward_usdt ?? "0.20"}
+                    onChange={(e) => setSystemSettings((s: any) => ({ ...s, adsgram_task_reward_usdt: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-[#A6B8AE] font-semibold block mb-1">Reward Pts</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={systemSettings.adsgram_task_reward_points ?? "10"}
+                    onChange={(e) => setSystemSettings((s: any) => ({ ...s, adsgram_task_reward_points: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await fetch("/api/admin", {
+                      method: "POST",
+                      headers: getHeaders(),
+                      body: JSON.stringify({
+                        action: "update_settings",
+                        sessionToken: sessionToken || undefined,
+                        adsgram_task_block_id: String(systemSettings.adsgram_task_block_id || "task-64636").trim(),
+                        adsgram_task_reward_usdt: parseFloat(String(systemSettings.adsgram_task_reward_usdt)) || 0,
+                        adsgram_task_reward_points: parseInt(String(systemSettings.adsgram_task_reward_points), 10) || 0,
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!data.ok) throw new Error(data.error);
+                    setSystemSettings(data.settings);
+                    onSettingsUpdated?.(data.settings);
+                    showToast("Adsgram Task settings saved!");
+                  } catch (err: any) {
+                    showToast(err.message, "error");
+                  }
+                }}
+                className="w-full py-2 rounded-xl bg-gradient-to-r from-[#00D884] to-[#008F59] text-[#041A11] font-extrabold text-xs active:scale-98"
+              >
+                💾 Save Adsgram Task Settings
+              </button>
+            </div>
+
             {/* Tasks List */}
             <div className="space-y-2.5">
               {tasks.map((t) => (
@@ -1898,17 +2016,30 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                     <p className="text-[10px] text-[#A6B8AE] mb-2">
                       Credited to referrer once their friend joins all mandatory Telegram channels.
                     </p>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={systemSettings.referral_reward_usdt}
-                        onChange={(e) => setSystemSettings({ ...systemSettings, referral_reward_usdt: parseFloat(e.target.value) || 0 })}
-                        required
-                        className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
-                      />
-                      <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">USDT</span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="relative">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={systemSettings.referral_reward_usdt}
+                          onChange={(e) => setSystemSettings({ ...systemSettings, referral_reward_usdt: parseFloat(e.target.value) || 0 })}
+                          required
+                          className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
+                        />
+                        <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">USDT</span>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          value={systemSettings.referral_reward_points ?? 0}
+                          onChange={(e) => setSystemSettings({ ...systemSettings, referral_reward_points: parseInt(e.target.value, 10) || 0 })}
+                          className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
+                        />
+                        <span className="absolute right-3 top-2 text-xs font-bold text-[#FFC247]">PTS</span>
+                      </div>
                     </div>
                   </div>
 

@@ -96,8 +96,11 @@ export async function GET(req: Request) {
     }
 
     if (tab === "tasks") {
-      const tasks = await supabaseDB.adminGetAllTasks();
-      return NextResponse.json({ ok: true, tasks });
+      const [tasks, settings] = await Promise.all([
+        supabaseDB.adminGetAllTasks(),
+        supabaseDB.getSystemSettings(),
+      ]);
+      return NextResponse.json({ ok: true, tasks, settings });
     }
 
     if (tab === "withdrawals") {
@@ -291,6 +294,7 @@ export async function POST(req: Request) {
       const updated = await supabaseDB.updateSystemSettings({
         welcome_bonus_usdt: body.welcome_bonus_usdt !== undefined ? Number(body.welcome_bonus_usdt) : undefined,
         referral_reward_usdt: body.referral_reward_usdt !== undefined ? Number(body.referral_reward_usdt) : undefined,
+        referral_reward_points: body.referral_reward_points !== undefined ? Number(body.referral_reward_points) : undefined,
         min_withdraw: body.min_withdraw !== undefined ? Number(body.min_withdraw) : (body.min_withdraw_usdt !== undefined ? Number(body.min_withdraw_usdt) : undefined),
         withdraw_fee: body.withdraw_fee !== undefined ? Number(body.withdraw_fee) : (body.withdraw_fee_usdt !== undefined ? Number(body.withdraw_fee_usdt) : undefined),
         ton_withdraw_fee: body.ton_withdraw_fee !== undefined ? Number(body.ton_withdraw_fee) : undefined,
@@ -300,6 +304,10 @@ export async function POST(req: Request) {
         admin_ton_wallet: body.admin_ton_wallet !== undefined ? String(body.admin_ton_wallet) : undefined,
         admin_evm_wallet: body.admin_evm_wallet !== undefined ? String(body.admin_evm_wallet) : undefined,
         ton_price_usd: body.ton_price_usd !== undefined ? Number(body.ton_price_usd) : undefined,
+        adsgram_task_enabled: body.adsgram_task_enabled !== undefined ? body.adsgram_task_enabled : undefined,
+        adsgram_task_block_id: body.adsgram_task_block_id !== undefined ? String(body.adsgram_task_block_id) : undefined,
+        adsgram_task_reward_usdt: body.adsgram_task_reward_usdt !== undefined ? Number(body.adsgram_task_reward_usdt) : undefined,
+        adsgram_task_reward_points: body.adsgram_task_reward_points !== undefined ? Number(body.adsgram_task_reward_points) : undefined,
       });
       return NextResponse.json({ ok: true, settings: updated, message: "System settings updated successfully" });
     }
