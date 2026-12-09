@@ -2039,6 +2039,40 @@ export const supabaseDB = {
     return res.rows.map((r: any) => String(r.telegram_id)).filter(Boolean);
   },
 
+  getGuildTelegramIds: async (countryCode: string): Promise<string[]> => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(
+      "SELECT DISTINCT telegram_id FROM users WHERE country_code = $1 AND telegram_id IS NOT NULL",
+      [countryCode]
+    );
+    return res.rows.map((r: any) => String(r.telegram_id)).filter(Boolean);
+  },
+
+  adminRewardGuild: async (countryCode: string, rewardUsdt: number, reason?: string): Promise<{ rewardedCount: number }> => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const amount = Math.round(Number(rewardUsdt) * 100) / 100;
+    if (!amount || amount <= 0) return { rewardedCount: 0 };
+
+    const usersRes = await pool.query("SELECT id FROM users WHERE country_code = $1", [countryCode]);
+    const desc = reason?.trim() || `Guild Performance Reward (${countryCode.toUpperCase()})`;
+    const ts = Date.now();
+    for (const row of usersRes.rows) {
+      const uid = Number(row.id);
+      const txId = `tx_${ts}_guild_${countryCode}_${uid}`;
+      await pool.query(
+        "INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES ($1, $2, 'guild_reward', $3, $4)",
+        [txId, uid, amount, desc]
+      );
+      await pool.query(
+        "UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2",
+        [amount, uid]
+      );
+    }
+    return { rewardedCount: usersRes.rows.length };
+  },
+
   getMasterAdminIds: (): string[] => MASTER_ADMIN_TELEGRAM_IDS,
 
   // === WALLET & NFT PROGRAM OPERATIONS ===

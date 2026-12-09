@@ -138,10 +138,15 @@ export async function GET(req: Request) {
     }
 
     if (tab === "broadcast") {
-      const userIds = await supabaseDB.getAllTelegramIds();
+      const [userIds, countries] = await Promise.all([
+        supabaseDB.getAllTelegramIds(),
+        supabaseDB.getCountries(),
+      ]);
+      const activeGuilds = countries.filter((c: any) => c.members > 0);
       return NextResponse.json({
         ok: true,
         totalUsers: userIds.length,
+        guilds: activeGuilds,
         botUsername: "ChristmasWalletBot",
       });
     }
@@ -371,7 +376,22 @@ export async function POST(req: Request) {
       }
 
       const photoUrl = body.photoUrl?.trim() || "";
-      const userIds = await supabaseDB.getAllTelegramIds();
+      const targetCountry = body.countryCode && body.countryCode !== "all" ? String(body.countryCode) : null;
+      const guildRewardUsdt = Math.max(0, Number(body.guildRewardUsdt) || 0);
+      const guildRewardReason = body.guildRewardReason ? String(body.guildRewardReason) : undefined;
+
+      let rewardedGuildUsers = 0;
+      if (targetCountry && guildRewardUsdt > 0) {
+        if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
+          return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can distribute guild USDT rewards" }, { status: 403 });
+        }
+        const rewardRes = await supabaseDB.adminRewardGuild(targetCountry, guildRewardUsdt, guildRewardReason);
+        rewardedGuildUsers = rewardRes.rewardedCount;
+      }
+
+      const userIds = targetCountry
+        ? await supabaseDB.getGuildTelegramIds(targetCountry)
+        : await supabaseDB.getAllTelegramIds();
       let sentCount = 0;
       let failCount = 0;
 
