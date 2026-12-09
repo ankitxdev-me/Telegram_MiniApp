@@ -273,16 +273,21 @@ export async function POST(req: Request) {
       if (!claimRes.ok) {
         const title =
           claimRes.reason === "expired"
-            ? "❌ <b>All Rewards Claimed Already!</b>"
+            ? "❌ <b>Promo Code Expired!</b>"
             : claimRes.reason === "already_claimed"
             ? "⚠️ <b>Already Claimed</b>"
             : claimRes.reason === "not_registered"
             ? "👋 <b>Activate Wallet First</b>"
             : "❌ <b>Invalid Promo Code</b>";
 
+        const bodyText =
+          claimRes.reason === "expired"
+            ? `All rewards for this promo code have already been claimed or expired.\n\n📢 Keep an eye on our official channel 👉 @BinanceChristmasNews for more promo codes!`
+            : escapeHtml(claimRes.error || "Unable to claim promo code.");
+
         await callTelegram("sendMessage", {
           chat_id: chatId,
-          text: `${title}\n\n${escapeHtml(claimRes.error || "Unable to claim promo code.")}`,
+          text: `${title}\n\n${bodyText}`,
           parse_mode: "HTML",
           reply_markup: claimRes.reason === "not_registered" ? appBtn : undefined,
         });
@@ -294,9 +299,9 @@ export async function POST(req: Request) {
         text:
           `🎉 <b>Promo Code Claimed!</b>\n\n` +
           `🏷️ <b>Code:</b> <code>${escapeHtml(claimRes.code || rawCode.toUpperCase())}</code>\n` +
-          `💰 <b>Reward Added:</b> +${(claimRes.reward_usdt || 0).toFixed(2)} USDT${(claimRes.reward_points || 0) > 0 ? ` (+${claimRes.reward_points} pts)` : ""}\n` +
-          `📊 <b>Claims Used:</b> ${claimRes.used_count}/${claimRes.max_claims}\n\n` +
-          `<i>Added directly to your Christmas Wallet balance!</i> 🚀`,
+          `💰 <b>Reward Added:</b> +${(claimRes.reward_usdt || 0).toFixed(2)} USDT${(claimRes.reward_points || 0) > 0 ? ` (+${claimRes.reward_points} pts)` : ""}\n\n` +
+          `<i>Your reward has been added directly to your Christmas Wallet balance!</i> 🚀\n` +
+          `📢 <i>Keep an eye on @BinanceChristmasNews for more rewards!</i>`,
         parse_mode: "HTML",
         reply_markup: appBtn,
       });

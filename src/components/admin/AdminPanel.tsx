@@ -11,6 +11,29 @@ interface AdminPanelProps {
   onSettingsUpdated?: (settings: any) => void;
 }
 
+const GUILD_MODERATORS = [
+  "Elena",   // #1 Top Guild
+  "Sofia",   // #2
+  "Aria",    // #3
+  "Maya",    // #4
+  "Liam",    // #5
+  "Chloe",   // #6
+  "Zara",    // #7
+  "Noah",    // #8
+  "Nora",    // #9
+  "Ethan",   // #10
+  "Aanya",   // #11
+  "Hana",    // #12
+  "Lucas",   // #13
+  "Isla",    // #14
+  "Ananya",  // #15
+];
+
+function getModeratorForRank(rank?: number): string {
+  const r = rank && rank > 0 ? rank : 1;
+  return GUILD_MODERATORS[(r - 1) % GUILD_MODERATORS.length];
+}
+
 export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: AdminPanelProps) {
   const [activeTab, setActiveTab] = useState<"stats" | "tasks" | "streak" | "settings" | "withdrawals" | "nfts" | "users" | "admins" | "promos" | "broadcast">("stats");
   const [loading, setLoading] = useState(false);
@@ -111,11 +134,9 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
   const [broadcastRecipients, setBroadcastRecipients] = useState<number | null>(null);
   const [broadcastGuilds, setBroadcastGuilds] = useState<Array<{ code: string; name: string; rank: number; members: number; points: number }>>([]);
   const [broadcastTargetGuild, setBroadcastTargetGuild] = useState<string>("all");
-  const [guildRewardUsdt, setGuildRewardUsdt] = useState<string>("");
-  const [guildRewardReason, setGuildRewardReason] = useState<string>("");
   const [showModTemplateBuilder, setShowModTemplateBuilder] = useState(false);
   const [modTemplate, setModTemplate] = useState({
-    modName: "Ankit",
+    modName: GUILD_MODERATORS[0],
     promoCode: "",
     rewardAmount: "0.50 USDT",
   });
@@ -530,9 +551,8 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     const selectedGuild = broadcastTargetGuild !== "all"
       ? broadcastGuilds.find((g) => g.code === broadcastTargetGuild)
       : null;
-    const rewardAmt = selectedGuild ? (parseFloat(guildRewardUsdt) || 0) : 0;
     const confirmMsg = selectedGuild
-      ? `Send this broadcast to ${selectedGuild.name} Guild (${selectedGuild.members} members)${rewardAmt > 0 ? ` AND credit +$${rewardAmt.toFixed(2)} USDT to each member` : ""}?`
+      ? `Send this broadcast to ${selectedGuild.name} Guild (${selectedGuild.members} members)?`
       : "Send this broadcast message to all registered users via @ChristmasWalletBot?";
     if (!confirm(confirmMsg)) return;
 
@@ -546,8 +566,6 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           message: broadcastText.trim(),
           photoUrl: broadcastPhotoUrl.trim() || undefined,
           countryCode: broadcastTargetGuild,
-          guildRewardUsdt: rewardAmt > 0 ? rewardAmt : undefined,
-          guildRewardReason: guildRewardReason.trim() || undefined,
           sessionToken: sessionToken || undefined,
         }),
       });
@@ -556,8 +574,6 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
       showToast(`📢 Delivered to ${data.sent} users (${data.failed} failed, ${data.total} total)`);
       setBroadcastText("");
       setBroadcastPhotoUrl("");
-      setGuildRewardUsdt("");
-      setGuildRewardReason("");
     } catch (err: any) {
       showToast(err.message, "error");
     } finally {
@@ -2825,54 +2841,31 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
             </div>
 
             <div className="p-4 rounded-2xl bg-[#21100F] border border-[#51201B] space-y-3.5">
-              {/* Target Audience: All Users vs Specific Ranked Country Guild */}
-              <div className="p-3 rounded-xl bg-[#140807] border border-[#51201B] space-y-2.5">
+              {/* Target Audience: All Users vs Specific Ranked Guild */}
+              <div className="p-3 rounded-xl bg-[#140807] border border-[#51201B] space-y-2">
                 <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between">
                   <span>🎯 Target Audience (All Users or Specific Guild)</span>
                   <span className="text-[10px] text-[#FFC247] font-bold">Ranked by Pts &amp; Members</span>
                 </label>
                 <select
                   value={broadcastTargetGuild}
-                  onChange={(e) => setBroadcastTargetGuild(e.target.value)}
+                  onChange={(e) => {
+                    const code = e.target.value;
+                    setBroadcastTargetGuild(code);
+                    if (code !== "all") {
+                      const g = broadcastGuilds.find((x) => x.code === code);
+                      setModTemplate((m) => ({ ...m, modName: getModeratorForRank(g?.rank) }));
+                    }
+                  }}
                   className="w-full px-3 py-2 rounded-xl bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
                 >
                   <option value="all">🌍 All Registered Users ({broadcastRecipients ?? 0} users)</option>
                   {broadcastGuilds.map((g) => (
                     <option key={g.code} value={g.code}>
-                      #{g.rank} {g.name} — {g.members} members · {g.points.toLocaleString()} pts
+                      #{g.rank} {g.name} — {g.members} members · {g.points.toLocaleString()} pts (Mod: {getModeratorForRank(g.rank)})
                     </option>
                   ))}
                 </select>
-
-                {broadcastTargetGuild !== "all" && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                    <div>
-                      <label className="text-[10.5px] text-[#A6B8AE] font-semibold block mb-1">
-                        🎁 Optional Guild Reward (USDT per member)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={guildRewardUsdt}
-                        onChange={(e) => setGuildRewardUsdt(e.target.value)}
-                        placeholder="0.00 (leave empty for message only)"
-                        className="w-full px-3 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10.5px] text-[#A6B8AE] font-semibold block mb-1">
-                        📝 Reward Reason (Shown in Wallet History)
-                      </label>
-                      <input
-                        type="text"
-                        value={guildRewardReason}
-                        onChange={(e) => setGuildRewardReason(e.target.value)}
-                        placeholder="e.g. #1 Country Guild Performance Bonus"
-                        className="w-full px-3 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
               {/* Quick Template Chips */}
               <div>
@@ -2925,14 +2918,14 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       const selectedGuild = broadcastTargetGuild !== "all"
                         ? broadcastGuilds.find((g) => g.code === broadcastTargetGuild)
                         : null;
-                      const gName = selectedGuild?.name || "Country";
+                      const autoMod = selectedGuild ? getModeratorForRank(selectedGuild.rank) : (modTemplate.modName.trim() || GUILD_MODERATORS[0]);
                       const code = modTemplate.promoCode.trim() || "PROMOCODE";
                       const reward = modTemplate.rewardAmount.trim() || "0.50 USDT";
-                      const mod = modTemplate.modName.trim() || "Ankit";
+                      setModTemplate((m) => ({ ...m, modName: autoMod }));
                       setShowModTemplateBuilder((v) => !v);
                       setBroadcastText(
-                        `👋 <b>Hello! I am ${mod}, your ${gName} Guild Moderator.</b> 👑\n\n` +
-                        `Based on your performance in the <b>${gName} Guild</b>, we are directly rewarding all ${gName} members with an exclusive Promo Code! 🎁\n\n` +
+                        `👋 <b>Hello! I am ${autoMod}, your Guild Moderator.</b> 👑\n\n` +
+                        `Based on your weekly performance in the <b>Guild</b>, we are directly rewarding all <b>Guild members</b> with an exclusive Promo Code! 🎁\n\n` +
                         `🏷️ <b>Promo Code:</b> <code>${code}</code>\n` +
                         `💰 <b>Reward:</b> +${reward}\n\n` +
                         `👇 <b>How to Claim:</b>\n` +
@@ -2961,7 +2954,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                           type="text"
                           value={modTemplate.modName}
                           onChange={(e) => setModTemplate((m) => ({ ...m, modName: e.target.value }))}
-                          placeholder="Ankit"
+                          placeholder="Elena"
                           className="w-full px-2.5 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
                         />
                       </div>
@@ -2971,7 +2964,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                           type="text"
                           value={modTemplate.promoCode}
                           onChange={(e) => setModTemplate((m) => ({ ...m, promoCode: e.target.value.toUpperCase() }))}
-                          placeholder="e.g. USA50"
+                          placeholder="e.g. GUILD50"
                           className="w-full px-2.5 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white font-mono uppercase focus:outline-none focus:border-[#00D884]"
                         />
                       </div>
@@ -2989,16 +2982,12 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                     <button
                       type="button"
                       onClick={() => {
-                        const selectedGuild = broadcastTargetGuild !== "all"
-                          ? broadcastGuilds.find((g) => g.code === broadcastTargetGuild)
-                          : null;
-                        const gName = selectedGuild?.name || "Country";
                         const code = modTemplate.promoCode.trim() || "PROMOCODE";
                         const reward = modTemplate.rewardAmount.trim() || "0.50 USDT";
-                        const mod = modTemplate.modName.trim() || "Ankit";
+                        const mod = modTemplate.modName.trim() || GUILD_MODERATORS[0];
                         setBroadcastText(
-                          `👋 <b>Hello! I am ${mod}, your ${gName} Guild Moderator.</b> 👑\n\n` +
-                          `Based on your performance in the <b>${gName} Guild</b>, we are directly rewarding all ${gName} members with an exclusive Promo Code! 🎁\n\n` +
+                          `👋 <b>Hello! I am ${mod}, your Guild Moderator.</b> 👑\n\n` +
+                          `Based on your weekly performance in the <b>Guild</b>, we are directly rewarding all <b>Guild members</b> with an exclusive Promo Code! 🎁\n\n` +
                           `🏷️ <b>Promo Code:</b> <code>${code}</code>\n` +
                           `💰 <b>Reward:</b> +${reward}\n\n` +
                           `👇 <b>How to Claim:</b>\n` +
