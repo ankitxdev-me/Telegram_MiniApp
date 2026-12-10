@@ -414,6 +414,32 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, members, countryCode });
     }
 
+    if (action === "get_guild_chat") {
+      const { countryCode } = data || {};
+      if (!countryCode) {
+        return NextResponse.json({ ok: false, error: "Country code is required" }, { status: 400 });
+      }
+      try {
+        const messages = await supabaseDB.getGuildMessages(String(countryCode), targetUserId);
+        return NextResponse.json({ ok: true, messages });
+      } catch (err: any) {
+        return NextResponse.json({ ok: false, error: err.message }, { status: 403 });
+      }
+    }
+
+    if (action === "send_guild_chat") {
+      const { countryCode, message } = data || {};
+      if (!countryCode) {
+        return NextResponse.json({ ok: false, error: "Country code is required" }, { status: 400 });
+      }
+      try {
+        const msg = await supabaseDB.sendGuildMessage(String(countryCode), targetUserId, String(message || ""));
+        return NextResponse.json({ ok: true, message: msg });
+      } catch (err: any) {
+        return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
+      }
+    }
+
     if (action === "connect_wallet") {
       const { network, address } = data || {};
       if (network !== "ton" && network !== "evm") {

@@ -236,6 +236,16 @@ async function initSchema(): Promise<void> {
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS guild_messages (
+        id BIGSERIAL PRIMARY KEY,
+        country_code TEXT NOT NULL,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        sender_name TEXT NOT NULL,
+        message TEXT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_guild_messages_country ON guild_messages(country_code, id DESC);
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS evm_wallet TEXT DEFAULT NULL;
@@ -1261,6 +1271,77 @@ export const supabaseDB = {
       id: Number(u.id),
       is_me: currentUserId ? Number(u.id) === Number(currentUserId) : false,
     }));
+  },
+
+  getGuildMessages: async (countryCode: string, userId: number) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const user = await supabaseDB.getUserById(userId);
+    if (!user || user.country_code !== countryCode) {
+      throw new Error("Only joined members of this guild can view its chat.");
+    }
+
+    const res = await pool.query(
+      `SELECT id, country_code, user_id, sender_name, message, created_at
+       FROM (
+         SELECT id, country_code, user_id, sender_name, message, created_at
+         FROM guild_messages
+         WHERE country_code = $1
+         ORDER BY id DESC
+         LIMIT 60
+       ) sub
+       ORDER BY id ASC`,
+      [countryCode]
+    );
+
+    return res.rows.map((m: any) => ({
+      id: Number(m.id),
+      country_code: String(m.country_code),
+      user_id: Number(m.user_id),
+      sender_name: String(m.sender_name || "Member"),
+      message: String(m.message || ""),
+      created_at: m.created_at ? new Date(m.created_at).toISOString() : new Date().toISOString(),
+      is_me: Number(m.user_id) === Number(userId),
+    }));
+  },
+
+  sendGuildMessage: async (countryCode: string, userId: number, rawMessage: string) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const user = await supabaseDB.getUserById(userId);
+    if (!user || user.country_code !== countryCode) {
+      throw new Error("You must join this guild to send messages.");
+    }
+
+    const text = String(rawMessage || "").replace(/\s+/g, " ").trim();
+    if (!text) {
+      throw new Error("Message cannot be empty.");
+    }
+    if (text.length > 400) {
+      throw new Error("Message is too long (max 400 characters).");
+    }
+
+    const senderName =
+      `${user.first_name || ""} ${user.last_name || ""}`.trim() ||
+      (user.username ? `@${user.username}` : `User #${user.id}`);
+
+    const res = await pool.query(
+      `INSERT INTO guild_messages (country_code, user_id, sender_name, message)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, country_code, user_id, sender_name, message, created_at`,
+      [countryCode, userId, senderName, text]
+    );
+
+    const m = res.rows[0];
+    return {
+      id: Number(m.id),
+      country_code: String(m.country_code),
+      user_id: Number(m.user_id),
+      sender_name: String(m.sender_name),
+      message: String(m.message),
+      created_at: m.created_at ? new Date(m.created_at).toISOString() : new Date().toISOString(),
+      is_me: true,
+    };
   },
 
   getGlobalLeaderboard: async (currentUserId?: number) => {

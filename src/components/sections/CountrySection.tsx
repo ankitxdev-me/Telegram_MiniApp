@@ -7,6 +7,7 @@ import { Flag } from "@/components/ui/Flag";
 import { Chip } from "@/components/ui/Chip";
 import { Button } from "@/components/ui/Button";
 import { SnowCap } from "@/components/decorations/SnowCap";
+import { GuildChatModal } from "@/components/interactions/GuildChatModal";
 
 interface CountrySectionProps {
   user: User;
@@ -28,6 +29,7 @@ export function CountrySection({
   const [selectedCountryCode, setSelectedCountryCode] = useState<string | null>(null);
   const [foreignMembers, setForeignMembers] = useState<Record<string, GuildMember[]>>({});
   const [loadingCode, setLoadingCode] = useState<string | null>(null);
+  const [isChatOpen, setIsChatOpen] = useState(false);
 
   const myCountry = user.country;
   const targetCode = selectedCountryCode || myCountry?.code || "in";
@@ -333,6 +335,16 @@ export function CountrySection({
                       {myCountry ? `Switch to ${displayedCountry.name} Guild` : `Join ${displayedCountry.name} Guild`}
                     </Button>
                   )}
+
+                  {isViewingMyCountry && (
+                    <Button
+                      className="mt-4 w-full flex items-center justify-center gap-2"
+                      onClick={() => setIsChatOpen(true)}
+                    >
+                      <span>💬</span>
+                      <span>Open {displayedCountry.name} Guild Chat</span>
+                    </Button>
+                  )}
                 </div>
 
                 {/* Member Rankings */}
@@ -440,6 +452,15 @@ export function CountrySection({
           </div>
         )}
       </div>
+
+      {isViewingMyCountry && displayedCountry && (
+        <GuildChatModal
+          isOpen={isChatOpen}
+          country={displayedCountry}
+          telegramId={String(user.telegram_id)}
+          onClose={() => setIsChatOpen(false)}
+        />
+      )}
     </div>
   );
 }
