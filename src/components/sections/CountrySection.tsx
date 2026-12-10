@@ -35,6 +35,7 @@ export function CountrySection({
   const targetCode = selectedCountryCode || myCountry?.code || "in";
   const displayedCountry = countries.find((c) => c.code === targetCode) || myCountry || countries[0];
   const isViewingMyCountry = Boolean(myCountry && myCountry.code === displayedCountry?.code);
+  const myGuildMember = isViewingMyCountry ? guildMembers.find((m) => m.is_me) : undefined;
 
   // Fetch foreign country members dynamically when inspecting another country
   React.useEffect(() => {
@@ -315,13 +316,13 @@ export function CountrySection({
                     </div>
                     <div className="bg-[var(--card3)] border border-[var(--line2)] rounded-[12px] p-2.5 text-center">
                       <b className="block text-[15px] font-extrabold text-[var(--text)]">
-                        {isViewingMyCountry ? (user.country?.points || 0).toLocaleString() : "0"}
+                        {isViewingMyCountry ? (myGuildMember ? myGuildMember.points : 0).toLocaleString() : "0"}
                       </b>
                       <span className="text-[10px] text-[var(--muted)] font-bold">My Pts</span>
                     </div>
                     <div className="bg-[var(--card3)] border border-[var(--line2)] rounded-[12px] p-2.5 text-center">
                       <b className="block text-[15px] font-extrabold text-[var(--text)]">
-                        {isViewingMyCountry ? "#1" : "–"}
+                        {isViewingMyCountry ? (myGuildMember ? `#${myGuildMember.rank}` : "–") : "–"}
                       </b>
                       <span className="text-[10px] text-[var(--muted)] font-bold">My Rank</span>
                     </div>
