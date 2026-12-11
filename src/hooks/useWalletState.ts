@@ -727,14 +727,17 @@ export function useWalletState() {
             if (data.tasks && Array.isArray(data.tasks)) {
               const liveTasks = formatTasksList(data.tasks);
               let pendingIds: number[] = [];
+              let reviewMap: Record<string, { username: string; finishAt: number }> = {};
               try {
                 pendingIds = JSON.parse(localStorage.getItem("cw_pending_social_tasks") || "[]");
+                reviewMap = JSON.parse(localStorage.getItem("cw_social_review_tasks") || "{}");
               } catch { }
-              const merged = liveTasks.map((t) =>
-                t.mode === "social_verify" && t.state !== "done" && pendingIds.includes(t.id)
-                  ? { ...t, state: "pending" as TaskState }
-                  : t
-              );
+              const merged = liveTasks.map((t) => {
+                if (t.mode !== "social_verify" || t.state === "done") return t;
+                if (reviewMap[String(t.id)]) return { ...t, state: "review" as TaskState };
+                if (pendingIds.includes(t.id)) return { ...t, state: "pending" as TaskState };
+                return t;
+              });
               setTasks(merged);
             }
             savePersistentData({
@@ -1615,6 +1618,9 @@ export function useWalletState() {
         try {
           const prevIds: number[] = JSON.parse(localStorage.getItem("cw_pending_social_tasks") || "[]");
           localStorage.setItem("cw_pending_social_tasks", JSON.stringify(prevIds.filter((id) => id !== task.id)));
+          const reviewMap: Record<string, { username: string; finishAt: number }> = JSON.parse(localStorage.getItem("cw_social_review_tasks") || "{}");
+          delete reviewMap[String(task.id)];
+          localStorage.setItem("cw_social_review_tasks", JSON.stringify(reviewMap));
         } catch { }
         const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
         if (res.user) setUser(res.user);
@@ -1640,6 +1646,29 @@ export function useWalletState() {
       }
     },
     [user.id, user.telegram_id, sessionToken, tasks, savePersistentData, triggerConfetti, showToast]
+  );
+
+  const submitSocialVerifyReview = useCallback(
+    (task: Task, socialUsername: string) => {
+      const REVIEW_DELAY_MS = 22000;
+      try {
+        const prevIds: number[] = JSON.parse(localStorage.getItem("cw_pending_social_tasks") || "[]");
+        localStorage.setItem("cw_pending_social_tasks", JSON.stringify(prevIds.filter((id) => id !== task.id)));
+        const reviewMap: Record<string, { username: string; finishAt: number }> = JSON.parse(localStorage.getItem("cw_social_review_tasks") || "{}");
+        reviewMap[String(task.id)] = { username: socialUsername, finishAt: Date.now() + REVIEW_DELAY_MS };
+        localStorage.setItem("cw_social_review_tasks", JSON.stringify(reviewMap));
+      } catch { }
+
+      setTasks((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, state: "review" as TaskState } : t))
+      );
+      showToast("Submitted for review! Reward will be credited shortly.", "");
+
+      setTimeout(() => {
+        completeSocialVerifyTask(task, socialUsername);
+      }, REVIEW_DELAY_MS);
+    },
+    [completeSocialVerifyTask, showToast]
   );
 
   return {
@@ -1694,6 +1723,7 @@ export function useWalletState() {
     socialVerifyTask,
     setSocialVerifyTask,
     completeSocialVerifyTask,
+    submitSocialVerifyReview,
     openJoinCountryModal,
     confirmJoinCountry,
     handleCopyReferralLink,

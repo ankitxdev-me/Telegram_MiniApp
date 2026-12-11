@@ -80,6 +80,7 @@ export default function CountryWalletApp() {
     socialVerifyTask,
     setSocialVerifyTask,
     completeSocialVerifyTask,
+    submitSocialVerifyReview,
     openJoinCountryModal,
     confirmJoinCountry,
     handleCopyReferralLink,
@@ -336,7 +337,7 @@ export default function CountryWalletApp() {
         <SocialVerifyModal
           task={socialVerifyTask}
           onClose={() => setSocialVerifyTask(null)}
-          onComplete={completeSocialVerifyTask}
+          onComplete={submitSocialVerifyReview}
         />
 
         <MandatoryChannelsModal

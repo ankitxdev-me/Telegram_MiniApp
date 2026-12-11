@@ -7,67 +7,21 @@ import { fmtU } from "@/lib/utils";
 interface SocialVerifyModalProps {
   task: Task | null;
   onClose: () => void;
-  onComplete: (task: Task, socialUsername: string) => Promise<boolean>;
+  onComplete: (task: Task, socialUsername: string) => void;
 }
-
-const VERIFY_SECONDS = 25;
 
 export function SocialVerifyModal({ task, onClose, onComplete }: SocialVerifyModalProps) {
   const [username, setUsername] = useState("");
-  const [secondsLeft, setSecondsLeft] = useState(0);
-  const [isVerifying, setIsVerifying] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     setUsername("");
-    setSecondsLeft(0);
-    setIsVerifying(false);
     setIsSubmitting(false);
     setErrorMsg("");
   }, [task?.id]);
 
-  useEffect(() => {
-    if (!isVerifying || secondsLeft <= 0) return;
-    const timer = setTimeout(() => {
-      setSecondsLeft((prev) => prev - 1);
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, [isVerifying, secondsLeft]);
-
-  useEffect(() => {
-    if (!isVerifying || secondsLeft !== 0 || !task || isSubmitting) return;
-    const clean = username.trim().replace(/^@+/, "");
-    setIsSubmitting(true);
-    onComplete(task, clean)
-      .then((ok) => {
-        if (ok) {
-          onClose();
-        } else {
-          setIsVerifying(false);
-          setIsSubmitting(false);
-          setErrorMsg("Verification failed. Please try again.");
-        }
-      })
-      .catch(() => {
-        setIsVerifying(false);
-        setIsSubmitting(false);
-        setErrorMsg("Network error. Please try again.");
-      });
-  }, [isVerifying, secondsLeft, task, isSubmitting, username, onComplete, onClose]);
-
   if (!task) return null;
-
-  const progressPct = isVerifying
-    ? Math.min(100, Math.round(((VERIFY_SECONDS - secondsLeft) / VERIFY_SECONDS) * 100))
-    : 0;
-
-  let statusText = "Connecting to social platform...";
-  if (secondsLeft <= 17 && secondsLeft > 8) {
-    statusText = `Checking @${username.trim().replace(/^@+/, "")} activity...`;
-  } else if (secondsLeft <= 8) {
-    statusText = "Confirming completion & crediting wallet...";
-  }
 
   const handleStartVerify = (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,8 +31,11 @@ export function SocialVerifyModal({ task, onClose, onComplete }: SocialVerifyMod
       return;
     }
     setErrorMsg("");
-    setSecondsLeft(VERIFY_SECONDS);
-    setIsVerifying(true);
+    setIsSubmitting(true);
+    setTimeout(() => {
+      onComplete(task, clean);
+      onClose();
+    }, 1000);
   };
 
   return (
@@ -92,7 +49,7 @@ export function SocialVerifyModal({ task, onClose, onComplete }: SocialVerifyMod
               {task.reward_points ? ` • +${task.reward_points} pts` : ""}
             </div>
           </div>
-          {!isVerifying && (
+          {!isSubmitting && (
             <button
               type="button"
               onClick={onClose}
@@ -103,7 +60,7 @@ export function SocialVerifyModal({ task, onClose, onComplete }: SocialVerifyMod
           )}
         </div>
 
-        {!isVerifying ? (
+        {!isSubmitting ? (
           <form onSubmit={handleStartVerify} className="space-y-3">
             <div>
               <label className="text-[11.5px] text-[#A6B8AE] font-semibold block mb-1.5">
@@ -150,28 +107,14 @@ export function SocialVerifyModal({ task, onClose, onComplete }: SocialVerifyMod
                 type="submit"
                 className="py-2.5 rounded-xl bg-gradient-to-r from-[#00D884] to-[#008F59] text-xs font-extrabold text-[#041A11] shadow-lg active:scale-95"
               >
-                Verify &amp; Claim
+                Submit
               </button>
             </div>
           </form>
         ) : (
-          <div className="py-3 space-y-3 text-center">
-            <div className="w-11 h-11 mx-auto rounded-full border-4 border-[#00D884]/25 border-t-[#00D884] animate-spin" />
-            <div>
-              <div className="text-sm font-extrabold text-white">
-                {isSubmitting ? "Finalizing reward..." : `Verifying... ${secondsLeft}s`}
-              </div>
-              <div className="text-[11.5px] text-[#A6B8AE] mt-1">{statusText}</div>
-            </div>
-            <div className="w-full h-2 rounded-full bg-[#0F0706] border border-[#51201B] overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-[#00D884] to-[#FFC247] transition-all duration-1000"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-            <div className="text-[10.5px] text-[#8E7573]">
-              Please keep this window open until verification completes.
-            </div>
+          <div className="py-5 space-y-2.5 text-center">
+            <div className="w-9 h-9 mx-auto rounded-full border-4 border-[#00D884]/25 border-t-[#00D884] animate-spin" />
+            <div className="text-sm font-extrabold text-white">Submitting...</div>
           </div>
         )}
       </div>
