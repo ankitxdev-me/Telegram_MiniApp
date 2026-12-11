@@ -1,7 +1,45 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { supabaseDB, isAdminTelegramId, verifyTelegramAuth } from "@/lib/supabaseDb";
 import { verifyUserJoinedChannel } from "@/lib/telegram";
 import { verifyMandatoryChannelsForUser } from "@/lib/mandatoryChannels";
+
+const AD_TOKEN_SECRET = process.env.BOT_TOKEN || process.env.ADMIN_SECRET_KEY || "cw_ad_secret_fallback";
+
+function createAdToken(userId: number, taskId: number): string {
+  const issuedAt = Date.now();
+  const nonce = crypto.randomBytes(6).toString("hex");
+  const payload = `${userId}:${taskId}:${issuedAt}:${nonce}`;
+  const sig = crypto.createHmac("sha256", AD_TOKEN_SECRET).update(payload).digest("hex");
+  return `${payload}.${sig}`;
+}
+
+function verifyAdToken(token: string, expectedUserId: number, expectedTaskId: number): { ok: boolean; nonce?: string; error?: string } {
+  if (!token || typeof token !== "string" || !token.includes(".")) {
+    return { ok: false, error: "Missing ad verification token. Please watch the ad in-app." };
+  }
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return { ok: false, error: "Invalid ad verification token." };
+
+  const expectedSig = crypto.createHmac("sha256", AD_TOKEN_SECRET).update(payload).digest("hex");
+  if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+    return { ok: false, error: "Invalid ad token signature." };
+  }
+
+  const [uStr, tStr, tsStr, nonce] = payload.split(":");
+  if (Number(uStr) !== Number(expectedUserId) || Number(tStr) !== Number(expectedTaskId)) {
+    return { ok: false, error: "Ad token does not match this user or task." };
+  }
+
+  const elapsedSec = (Date.now() - Number(tsStr)) / 1000;
+  if (elapsedSec < 4) {
+    return { ok: false, error: "Ad was closed too quickly. Please wait at least 5 seconds." };
+  }
+  if (elapsedSec > 300) {
+    return { ok: false, error: "Ad session expired. Please try again." };
+  }
+  return { ok: true, nonce };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -124,6 +162,45 @@ export async function POST(req: Request) {
         requireTelegram: true,
         error: "Access Denied: Please open this Mini App directly inside Telegram via @ChristmasWalletBot.",
       }, { status: 403 });
+    }
+
+    const authUser = await supabaseDB.getUserById(targetUserId);
+    if (!authUser) {
+      return NextResponse.json({ ok: false, error: "User not found" }, { status: 404 });
+    }
+    if (Number((authUser as any).is_banned) === 1) {
+      return NextResponse.json({
+        ok: false,
+        banned: true,
+        error: "Your account has been permanently banned for violating fair-play rules.",
+      }, { status: 403 });
+    }
+
+    if (action === "start_ad_task") {
+      const { taskId } = data || {};
+      if (!taskId) {
+        return NextResponse.json({ ok: false, error: "Task ID is required" }, { status: 400 });
+      }
+      const task = await supabaseDB.getTaskById(Number(taskId));
+      if (!task || (task.mode !== "ad" && task.mode !== "popup")) {
+        return NextResponse.json({ ok: false, error: "Invalid ad task" }, { status: 400 });
+      }
+      const dailyLimit = Number(task.max_ads) > 0 ? Number(task.max_ads) : 10;
+      const { countToday, secondsSinceLast } = await supabaseDB.getAdCompletionsToday(targetUserId, task.title);
+      if (countToday >= dailyLimit) {
+        return NextResponse.json({
+          ok: false,
+          error: `Daily limit of ${dailyLimit} reached for this task! Come back tomorrow.`,
+        }, { status: 400 });
+      }
+      if (secondsSinceLast !== null && secondsSinceLast < 5) {
+        return NextResponse.json({
+          ok: false,
+          error: `Please wait ${Math.ceil(5 - secondsSinceLast)}s before starting the next ad.`,
+        }, { status: 429 });
+      }
+      const adToken = createAdToken(targetUserId, task.id);
+      return NextResponse.json({ ok: true, adToken });
     }
 
     if (action === "reset") {
@@ -284,11 +361,42 @@ export async function POST(req: Request) {
         }
         await supabaseDB.checkAndAwardReferralReward(targetUserId);
       } else if ((task.mode === "ad" || task.mode === "popup") && task.category !== "special") {
-        const currentAds = Number(existingUt?.ads_done) || 0;
+        const tokenCheck = verifyAdToken(data?.adToken, targetUserId, task.id);
+        if (!tokenCheck.ok || !tokenCheck.nonce) {
+          return NextResponse.json({
+            ok: false,
+            error: tokenCheck.error || "Invalid ad verification.",
+          }, { status: 403 });
+        }
+
+        const isFreshNonce = await supabaseDB.claimAdNonce(tokenCheck.nonce);
+        if (!isFreshNonce) {
+          return NextResponse.json({
+            ok: false,
+            error: "This ad reward has already been claimed.",
+          }, { status: 403 });
+        }
+
+        const dailyLimit = Number(task.max_ads) > 0 ? Number(task.max_ads) : 10;
+        const { countToday, secondsSinceLast } = await supabaseDB.getAdCompletionsToday(targetUserId, task.title);
+        if (countToday >= dailyLimit) {
+          return NextResponse.json({
+            ok: false,
+            error: `Daily limit of ${dailyLimit} reached for this task! Come back tomorrow.`,
+          }, { status: 400 });
+        }
+        if (secondsSinceLast !== null && secondsSinceLast < 5) {
+          return NextResponse.json({
+            ok: false,
+            error: "Please wait a few seconds between ad completions.",
+          }, { status: 429 });
+        }
+
         const rewardUsdt = Number(task.reward_usdt) || (task.mode === "popup" ? 0.20 : 0.10);
         const rewardPoints = Number(task.reward_points) || 5;
+        const nextCount = countToday + 1;
 
-        await supabaseDB.updateUserTask(targetUserId, task.id, "available", currentAds + 1, 0);
+        await supabaseDB.updateUserTask(targetUserId, task.id, nextCount >= dailyLimit ? "done" : "available", nextCount, 0);
         if (rewardUsdt > 0) {
           await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
         }

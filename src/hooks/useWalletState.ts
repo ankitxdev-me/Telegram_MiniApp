@@ -42,7 +42,6 @@ const MONETAG_ZONE = process.env.NEXT_PUBLIC_MONETAG_ZONE || "";
 function formatTasksList(rawTasks: any[]): Task[] {
   if (!Array.isArray(rawTasks)) return [];
   return rawTasks.map((st: any) => {
-    const isRepeatable = st.mode === "ad" || st.mode === "popup";
     return {
       id: Number(st.id),
       title: String(st.title || ""),
@@ -50,10 +49,10 @@ function formatTasksList(rawTasks: any[]): Task[] {
       reward_usdt: Number(st.reward_usdt) || 0.10,
       reward_points: Number(st.reward_points) || 5,
       mode: (st.mode || "link") as TaskMode,
-      state: (isRepeatable ? "available" : (st.user_state || st.state || "available")) as TaskState,
+      state: (st.user_state || st.state || "available") as TaskState,
       url: st.url || undefined,
       description: st.description || "",
-      max_ads: (st.mode === "ad" || st.mode === "popup") ? 0 : (Number(st.max_ads) || 0),
+      max_ads: (st.mode === "ad" || st.mode === "popup") ? (Number(st.max_ads) || 10) : (Number(st.max_ads) || 0),
       ads_done: Number(st.ads_done) || 0,
       total_links: Number(st.total_links) || 1,
       links_done: Number(st.links_done) || 0,
@@ -114,7 +113,10 @@ async function playMonetagPopup(): Promise<boolean> {
   const showFn = getShow();
   if (typeof showFn === "function") {
     try {
-      await showFn('pop');
+      await Promise.all([
+        showFn('pop'),
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
       return true;
     } catch (err) {
       console.warn("Monetag popup ad was closed or error:", err);
@@ -898,70 +900,100 @@ export function useWalletState() {
 
       if (task.mode === "ad" || task.mode === "popup") {
         if (isAdPlaying) return;
+        const dailyLimit = task.max_ads || task.ads_max || 10;
+        if (task.state === "done" || (task.ads_done || 0) >= dailyLimit) {
+          showToast(`Daily limit of ${dailyLimit} reached! Come back tomorrow.`, "err");
+          return;
+        }
 
         setIsAdPlaying(true);
-        showToast(task.mode === "popup" ? "Opening sponsor offer..." : "Opening sponsored video ad...", "");
+        showToast(task.mode === "popup" ? "Opening sponsor offer (wait 5s)..." : "Opening sponsored video ad...", "");
 
-        // Execute Adsgram (if Block ID configured) or Monetag Rewarded Video / Popup
-        const playPromise = task.mode === "popup"
-          ? playMonetagPopup()
-          : (ADSGRAM_BLOCK_ID ? playAdsgramAd() : playMonetagAd());
-
-        playPromise
-          .then((completed) => {
-            if (!completed) {
+        fetch("/api/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "start_ad_task",
+            userId: user.id,
+            telegramId: user.telegram_id,
+            sessionToken,
+            data: { taskId: task.id },
+          }),
+        })
+          .then((r) => r.json())
+          .then((startRes) => {
+            if (!startRes.ok || !startRes.adToken) {
               setIsAdPlaying(false);
-              showToast("Ad/offer was not completed — finish it to earn.", "err");
+              showToast(startRes.error || "Please wait before starting the next ad.", "err");
               return;
             }
 
-            // Call server to award verified ad task (keep isAdPlaying locked until request completes)
-            fetch("/api/action", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                action: "task",
-                userId: user.id,
-                telegramId: user.telegram_id,
-                sessionToken,
-                data: {
-                  taskId: task.id,
-                  isAd: true,
-                },
-              }),
-            })
-              .then((r) => r.json())
-              .then((res) => {
-                if (res.ok) {
-                  const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
-                  if (res.user) setUser(res.user);
-                  if (res.tasks) setTasks(liveTasks);
-                  if (res.transactions) setTransactions(res.transactions);
-                  if (res.countries) setCountries(res.countries);
-                  if (res.guildMembers) setGuildMembers(res.guildMembers);
+            const adToken = startRes.adToken;
+            const playPromise = task.mode === "popup"
+              ? playMonetagPopup()
+              : (ADSGRAM_BLOCK_ID ? playAdsgramAd() : playMonetagAd());
 
-                  savePersistentData({
-                    user: res.user,
-                    tasks: liveTasks,
-                    transactions: res.transactions,
-                  });
-
-                  triggerConfetti(x, y);
-                  showToast(`+${fmtU(task.reward_usdt)} USDT & +5 pts earned!`, "ok");
-                } else {
-                  showToast(res.error || "Failed to reward ad.", "err");
+            return playPromise
+              .then((completed) => {
+                if (!completed) {
+                  setIsAdPlaying(false);
+                  showToast("Ad/offer was not completed — finish it to earn.", "err");
+                  return;
                 }
+
+                // Call server to award verified ad task with signed adToken
+                return fetch("/api/action", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "task",
+                    userId: user.id,
+                    telegramId: user.telegram_id,
+                    sessionToken,
+                    data: {
+                      taskId: task.id,
+                      isAd: true,
+                      adToken,
+                    },
+                  }),
+                })
+                  .then((r) => r.json())
+                  .then((res) => {
+                    if (res.ok) {
+                      const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
+                      if (res.user) setUser(res.user);
+                      if (res.tasks) setTasks(liveTasks);
+                      if (res.transactions) setTransactions(res.transactions);
+                      if (res.countries) setCountries(res.countries);
+                      if (res.guildMembers) setGuildMembers(res.guildMembers);
+
+                      savePersistentData({
+                        user: res.user,
+                        tasks: liveTasks,
+                        transactions: res.transactions,
+                      });
+
+                      triggerConfetti(x, y);
+                      showToast(`+${fmtU(task.reward_usdt)} USDT & +5 pts earned!`, "ok");
+                    } else {
+                      showToast(res.error || "Failed to reward ad.", "err");
+                    }
+                  })
+                  .catch(() => {
+                    showToast("Network error rewarding ad.", "err");
+                  })
+                  .finally(() => {
+                    setIsAdPlaying(false);
+                  });
               })
               .catch(() => {
-                showToast("Network error rewarding ad.", "err");
-              })
-              .finally(() => {
                 setIsAdPlaying(false);
+                showToast("Failed to load ad. Please try again.", "err");
               });
           })
           .catch(() => {
             setIsAdPlaying(false);
-            showToast("Failed to load ad. Please try again.", "err");
+            showToast("Network error starting ad.", "err");
           });
 
         return;

@@ -68,6 +68,12 @@ export async function POST(req: Request) {
     const mandatoryCheck = await verifyMandatoryChannelsForUser(registeredUser.id, targetTelegramId);
 
     const dbUser = (await supabaseDB.getUserById(registeredUser.id)) || registeredUser;
+    if (Number((dbUser as any).is_banned) === 1) {
+      return NextResponse.json(
+        { ok: false, banned: true, error: "Your account has been permanently banned for violating fair-play rules." },
+        { status: 403 }
+      );
+    }
 
     const [
       referralStats,

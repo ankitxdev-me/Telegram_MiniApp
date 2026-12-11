@@ -30,7 +30,7 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
     }
   };
 
-  if (mini || (task.state === "done" && task.mode !== "ad" && task.mode !== "popup")) {
+  if (mini || task.state === "done") {
     const isJoin = task.mode === "join" && Boolean(task.url);
     return (
       <div 
@@ -83,20 +83,16 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
   if (task.mode === "join") {
     subText = "Join channel & tap Verify to claim reward";
   } else if (task.mode === "guild" || task.id === 104) {
-    subText =
-      task.state === "done"
-        ? "Guild joined · Reward claimed"
-        : hasCountry
-        ? "Country joined! Tap Claim to receive reward"
-        : "Join any country guild to claim this reward";
+    subText = hasCountry
+      ? "Country joined! Tap Claim to receive reward"
+      : "Join any country guild to claim this reward";
   } else if (task.mode === "ad" || task.mode === "popup") {
-    subText = `${task.ads_done || 0} completed · Unlimited plays`;
+    const dailyLimit = task.max_ads || task.ads_max || 10;
+    subText = `${task.ads_done || 0} / ${dailyLimit} completed today`;
   } else if (task.mode === "link") {
     subText =
       visitingCountdown && visitingCountdown > 0
         ? `Visiting... verifying in ${visitingCountdown}s`
-        : task.state === "done"
-        ? "Visited · Reward claimed"
         : task.description || "Tap Visit & wait 2–3 sec for reward";
   } else if (task.mode === "referral") {
     subText = `${task.progress || 0}/${task.need || 1} friends`;
@@ -142,9 +138,7 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
       </div>
 
       <div className="flex-shrink-0">
-        {task.state === "done" && task.mode !== "ad" && task.mode !== "popup" ? (
-          <Chip variant="ok">Done</Chip>
-        ) : task.state === "review" ? (
+        {task.state === "review" ? (
           <Chip variant="warn">In review</Chip>
         ) : task.state === "cooldown" && task.reset_in ? (
           <Chip variant="mute">{fmtReset(task.reset_in)}</Chip>

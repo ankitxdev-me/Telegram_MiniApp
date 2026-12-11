@@ -2730,9 +2730,14 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                     onClick={() => handleInspectUser(u.id)}
                     className="flex-1 min-w-0 cursor-pointer"
                   >
-                    <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                    <div className="text-xs font-extrabold text-white flex items-center gap-1.5 flex-wrap">
                       <span className="truncate">{u.first_name || "User"} {u.last_name || ""}</span>
                       <span className="text-[10px] text-[#A6B8AE]">(@{u.username})</span>
+                      {u.is_banned === 1 && (
+                        <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-[#421411] text-[#FF4D55] border border-[#FF4D55]/50 font-extrabold">
+                          🚫 Banned
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10.5px] text-[#A6B8AE] mt-0.5">
                       TG: <span className="font-mono text-white">{u.telegram_id}</span> • Ref: {u.referral_count}
@@ -2758,6 +2763,37 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                         className="px-2.5 py-1 rounded-lg bg-[#301714] border border-[#71302A] text-[10.5px] font-bold text-white hover:bg-[#421411]"
                       >
                         Adjust
+                      </button>
+                      <button
+                        onClick={async () => {
+                          const nextBan = u.is_banned === 1 ? 0 : 1;
+                          if (!confirm(nextBan === 1 ? `Permanently BAN ${u.first_name || u.username}? They will be blocked and hidden from all leaderboards.` : `Unban ${u.first_name || u.username}?`)) return;
+                          try {
+                            const res = await fetch("/api/admin", {
+                              method: "POST",
+                              headers: getHeaders(),
+                              body: JSON.stringify({
+                                action: "ban_user",
+                                sessionToken: sessionToken || undefined,
+                                user_id: u.id,
+                                is_banned: nextBan,
+                              }),
+                            });
+                            const data = await res.json();
+                            if (!data.ok) throw new Error(data.error);
+                            showToast(data.message);
+                            fetchData();
+                          } catch (err: any) {
+                            showToast(err.message, "error");
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border ${
+                          u.is_banned === 1
+                            ? "bg-[#063B2A] border-[#008F59] text-[#00D884]"
+                            : "bg-[#421411] border-[#71302A] text-[#FF4D55] hover:bg-[#FF4D55] hover:text-white"
+                        }`}
+                      >
+                        {u.is_banned === 1 ? "Unban" : "Ban"}
                       </button>
                     </div>
                   </div>

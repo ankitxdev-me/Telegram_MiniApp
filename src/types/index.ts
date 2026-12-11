@@ -75,6 +75,7 @@ export interface Task {
   description?: string;
   ads_done?: number;
   ads_max?: number;
+  max_ads?: number;
   links_done?: number;
   links_total?: number;
   progress?: number;

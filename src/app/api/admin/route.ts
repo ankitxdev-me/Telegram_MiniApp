@@ -372,6 +372,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, user: result });
     }
 
+    if (action === "ban_user") {
+      const updated = await supabaseDB.adminToggleUserBan(Number(body.user_id), Number(body.is_banned) === 1 ? 1 : 0);
+      return NextResponse.json({
+        ok: true,
+        user: updated,
+        message: updated.is_banned === 1 ? "User permanently banned & removed from leaderboards" : "User unbanned",
+      });
+    }
+
     // 4. Telegram Broadcast (Modern fetch with batching and optional photo)
     if (action === "broadcast") {
       const text = body.message;

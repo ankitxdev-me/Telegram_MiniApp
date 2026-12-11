@@ -246,7 +246,13 @@ async function initSchema(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS idx_guild_messages_country ON guild_messages(country_code, id DESC);
 
+      CREATE TABLE IF NOT EXISTS used_ad_tokens (
+        nonce TEXT PRIMARY KEY,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid INT DEFAULT 0;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS evm_wallet TEXT DEFAULT NULL;
       ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_paid_usdt NUMERIC(12, 2) DEFAULT 0;
@@ -268,8 +274,8 @@ async function initSchema(): Promise<void> {
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_mandatory INT DEFAULT NULL;
       UPDATE tasks SET is_mandatory = CASE WHEN id IN (107, 108, 109) AND mode = 'join' THEN 1 ELSE 0 END WHERE is_mandatory IS NULL;
       ALTER TABLE tasks ALTER COLUMN is_mandatory SET DEFAULT 0;
-      UPDATE tasks SET max_ads = 0 WHERE mode IN ('ad', 'popup') AND (max_ads IS NULL OR max_ads > 0);
-      ALTER TABLE tasks ALTER COLUMN max_ads SET DEFAULT 0;
+      UPDATE tasks SET max_ads = 10 WHERE mode IN ('ad', 'popup') AND (max_ads IS NULL OR max_ads = 0);
+      ALTER TABLE tasks ALTER COLUMN max_ads SET DEFAULT 10;
     `);
 
     // Seed master admins from env if configured
@@ -782,7 +788,17 @@ export const supabaseDB = {
     const res = await pool.query(
       `SELECT t.*,
         (CASE
-          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN 'available'
+          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN (
+            CASE
+              WHEN (
+                SELECT COUNT(*) FROM transactions tx
+                WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+                  AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+              ) >= COALESCE(NULLIF(t.max_ads, 0), 10)
+              THEN 'done'
+              ELSE 'available'
+            END
+          )
           WHEN t.category = 'daily' AND t.mode IN ('join', 'link', 'social') THEN (
             CASE
               WHEN (COALESCE(ut.state, 'available') = 'done' AND DATE(ut.updated_at AT TIME ZONE 'UTC') = CURRENT_DATE)
@@ -803,7 +819,17 @@ export const supabaseDB = {
           ELSE COALESCE(ut.state, 'available')
         END) as state,
         (CASE
-          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN 'available'
+          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN (
+            CASE
+              WHEN (
+                SELECT COUNT(*) FROM transactions tx
+                WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+                  AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+              ) >= COALESCE(NULLIF(t.max_ads, 0), 10)
+              THEN 'done'
+              ELSE 'available'
+            END
+          )
           WHEN t.category = 'daily' AND t.mode IN ('join', 'link', 'social') THEN (
             CASE
               WHEN (COALESCE(ut.state, 'available') = 'done' AND DATE(ut.updated_at AT TIME ZONE 'UTC') = CURRENT_DATE)
@@ -823,7 +849,14 @@ export const supabaseDB = {
           ) THEN 'done'
           ELSE COALESCE(ut.state, 'available')
         END) as user_state,
-        COALESCE(ut.ads_done, 0) as ads_done,
+        (CASE
+          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN (
+            SELECT COUNT(*)::INT FROM transactions tx
+            WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+              AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+          )
+          ELSE COALESCE(ut.ads_done, 0)
+        END) as ads_done,
         COALESCE(ut.links_done, 0) as links_done
        FROM tasks t
        LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = $1
@@ -837,7 +870,7 @@ export const supabaseDB = {
       id: Number(t.id),
       reward_usdt: Number(t.reward_usdt) || 0,
       reward_points: Number(t.reward_points) || 5,
-      max_ads: Number(t.max_ads) || 0,
+      max_ads: (t.mode === "ad" || t.mode === "popup") ? (Number(t.max_ads) || 10) : (Number(t.max_ads) || 0),
       total_links: Number(t.total_links) || 1,
       ads_done: Number(t.ads_done) || 0,
       links_done: Number(t.links_done) || 0,
@@ -932,6 +965,35 @@ export const supabaseDB = {
           OR DATE(user_tasks.updated_at AT TIME ZONE 'UTC') < CURRENT_DATE
        RETURNING id`,
       [userId, taskId]
+    );
+    return res.rows.length > 0;
+  },
+
+  getAdCompletionsToday: async (userId: number, taskTitle: string): Promise<{ countToday: number; secondsSinceLast: number | null }> => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(
+      `SELECT
+        COUNT(*) FILTER (WHERE DATE(created_at AT TIME ZONE 'UTC') = CURRENT_DATE)::INT as cnt_today,
+        EXTRACT(EPOCH FROM (NOW() - MAX(created_at))) as secs_since_last
+       FROM transactions
+       WHERE user_id = $1 AND type = 'task_reward' AND description = $2`,
+      [userId, taskTitle]
+    );
+    const row = res.rows[0];
+    return {
+      countToday: Number(row?.cnt_today) || 0,
+      secondsSinceLast: row?.secs_since_last !== null && row?.secs_since_last !== undefined ? Number(row.secs_since_last) : null,
+    };
+  },
+
+  claimAdNonce: async (nonce: string): Promise<boolean> => {
+    if (!nonce) return false;
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(
+      "INSERT INTO used_ad_tokens (nonce) VALUES ($1) ON CONFLICT (nonce) DO NOTHING RETURNING nonce",
+      [nonce]
     );
     return res.rows.length > 0;
   },
@@ -1211,8 +1273,8 @@ export const supabaseDB = {
     await pool.query("UPDATE users SET country_code = $1, country_name = $2 WHERE id = $3", [countryCode, countryName, userId]);
     await pool.query(`
       UPDATE countries SET
-        members = (SELECT COUNT(*) FROM users WHERE country_code = countries.code),
-        points = COALESCE((SELECT SUM(country_points) FROM users WHERE country_code = countries.code), 0)
+        members = (SELECT COUNT(*) FROM users WHERE country_code = countries.code AND (is_banned IS NULL OR is_banned = 0)),
+        points = COALESCE((SELECT SUM(country_points) FROM users WHERE country_code = countries.code AND (is_banned IS NULL OR is_banned = 0)), 0)
     `);
 
     const countries = await supabaseDB.getCountries();
@@ -1231,8 +1293,8 @@ export const supabaseDB = {
     const pool = getSupabasePool();
     await pool.query(`
       UPDATE countries SET
-        members = (SELECT COUNT(*) FROM users WHERE country_code = countries.code),
-        points = COALESCE((SELECT SUM(country_points) FROM users WHERE country_code = countries.code), 0)
+        members = (SELECT COUNT(*) FROM users WHERE country_code = countries.code AND (is_banned IS NULL OR is_banned = 0)),
+        points = COALESCE((SELECT SUM(country_points) FROM users WHERE country_code = countries.code AND (is_banned IS NULL OR is_banned = 0)), 0)
     `);
 
     const activeRes = await pool.query("SELECT * FROM countries WHERE members > 0 OR points > 0 ORDER BY points DESC, members DESC, name ASC");
@@ -1261,7 +1323,7 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
-      "SELECT id, username, first_name, last_name, country_points FROM users WHERE country_code = $1 ORDER BY country_points DESC, id ASC",
+      "SELECT id, username, first_name, last_name, country_points FROM users WHERE country_code = $1 AND (is_banned IS NULL OR is_banned = 0) ORDER BY country_points DESC, id ASC",
       [countryCode]
     );
     return res.rows.map((u: any, index: number) => ({
@@ -1355,6 +1417,7 @@ export const supabaseDB = {
           ELSE COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0)
         END) as earned_usdt
       FROM users u
+      WHERE (u.is_banned IS NULL OR u.is_banned = 0)
       ORDER BY referrals DESC, earned_usdt DESC, u.balance_usdt DESC
       LIMIT 20
     `);
@@ -1379,7 +1442,7 @@ export const supabaseDB = {
           ELSE COALESCE((SELECT SUM(amount_usdt) FROM transactions t WHERE t.user_id = u.id AND t.type = 'referral_reward'), 0)
         END) as earned_usdt
        FROM users u
-       WHERE u.country_code = $1
+       WHERE u.country_code = $1 AND (u.is_banned IS NULL OR u.is_banned = 0)
        ORDER BY referrals DESC, earned_usdt DESC, u.balance_usdt DESC
        LIMIT 20`,
       [countryCode]
@@ -1564,7 +1627,7 @@ export const supabaseDB = {
       id: Number(t.id),
       reward_usdt: Number(t.reward_usdt) || 0,
       reward_points: Number(t.reward_points) || 5,
-      max_ads: Number(t.max_ads) || 0,
+      max_ads: (t.mode === "ad" || t.mode === "popup") ? (Number(t.max_ads) || 10) : (Number(t.max_ads) || 0),
       total_links: Number(t.total_links) || 1,
       is_system: Number(t.is_system) || 0,
       is_active: t.is_active === 0 ? 0 : 1,
@@ -1581,7 +1644,7 @@ export const supabaseDB = {
       id: Number(t.id),
       reward_usdt: Number(t.reward_usdt) || 0,
       reward_points: Number(t.reward_points) || 5,
-      max_ads: Number(t.max_ads) || 0,
+      max_ads: (t.mode === "ad" || t.mode === "popup") ? (Number(t.max_ads) || 10) : (Number(t.max_ads) || 0),
       total_links: Number(t.total_links) || 1,
       is_system: Number(t.is_system) || 0,
       is_active: t.is_active === 0 ? 0 : 1,
@@ -2004,6 +2067,7 @@ export const supabaseDB = {
     let query = `
       SELECT u.id, u.telegram_id, u.username, u.first_name, u.last_name, u.balance_usdt,
              u.country_code, u.country_name, u.streak, u.created_at, u.last_active_at,
+             COALESCE(u.is_banned, 0) as is_banned,
              (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) as referral_count
       FROM users u
     `;
@@ -2016,6 +2080,7 @@ export const supabaseDB = {
       id: Number(u.id),
       balance_usdt: Number(u.balance_usdt) || 0,
       streak: Number(u.streak) || 0,
+      is_banned: Number(u.is_banned) === 1 ? 1 : 0,
       referral_count: Number(u.referral_count) || 0,
     }));
   },
@@ -2121,6 +2186,20 @@ export const supabaseDB = {
     const res = await pool.query("SELECT id, telegram_id, username, balance_usdt FROM users WHERE id = $1", [userId]);
     const row = res.rows[0];
     return row ? { ...row, id: Number(row.id), balance_usdt: Number(row.balance_usdt) || 0 } : null;
+  },
+
+  adminToggleUserBan: async (userId: number, isBanned: number) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const val = isBanned === 1 ? 1 : 0;
+    const res = await pool.query(
+      "UPDATE users SET is_banned = $1 WHERE id = $2 RETURNING id, telegram_id, username, first_name, is_banned",
+      [val, userId]
+    );
+    if (res.rows.length === 0) throw new Error("User not found");
+    // Refresh country member counts & points so banned user disappears from country totals too
+    await supabaseDB.getCountries();
+    return { ...res.rows[0], id: Number(res.rows[0].id), is_banned: Number(res.rows[0].is_banned) === 1 ? 1 : 0 };
   },
 
   adminGetAllAdmins: async () => {
