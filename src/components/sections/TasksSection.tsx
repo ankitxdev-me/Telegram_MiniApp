@@ -55,7 +55,7 @@ export function TasksSection({
   const isRepeatableTask = (t: Task) => t.category !== "special" && (t.mode === "ad" || t.mode === "popup");
   const liveTasks = visibleTasks
     .filter((t) => t.state !== "done" || isRepeatableTask(t))
-    .sort((a, b) => stateOrder[a.state] - stateOrder[b.state]);
+    .sort((a, b) => (stateOrder[a.state] - stateOrder[b.state]) || (b.id - a.id));
   const doneTasks = visibleTasks.filter((t) => t.state === "done" && !isRepeatableTask(t) && t.category === "daily");
 
   const showCheckin = selectedCat === "all" || selectedCat === "daily";

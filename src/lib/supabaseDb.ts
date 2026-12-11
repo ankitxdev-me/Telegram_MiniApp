@@ -866,7 +866,7 @@ export const supabaseDB = {
        LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = $1
        WHERE (t.is_active IS NULL OR t.is_active = 1)
          AND (t.is_mandatory IS NULL OR t.is_mandatory = 0)
-       ORDER BY t.id ASC`,
+       ORDER BY t.id DESC`,
       [userId]
     );
     return res.rows.map((t: any) => ({
@@ -1770,7 +1770,7 @@ export const supabaseDB = {
   getTasks: async () => {
     await ensureSchema();
     const pool = getSupabasePool();
-    const res = await pool.query("SELECT * FROM tasks ORDER BY id ASC");
+    const res = await pool.query("SELECT * FROM tasks ORDER BY id DESC");
     return res.rows.map((t: any) => ({
       ...t,
       id: Number(t.id),
@@ -1801,7 +1801,7 @@ export const supabaseDB = {
        WHERE t.mode = 'join'
          AND t.is_mandatory = 1
          AND (t.is_active IS NULL OR t.is_active = 1)
-       ORDER BY t.id ASC`,
+       ORDER BY t.id DESC`,
       [userId]
     );
     return res.rows.map((t: any) => ({
