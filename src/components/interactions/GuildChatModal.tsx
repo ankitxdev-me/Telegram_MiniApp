@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Country } from "@/types";
 import { Flag } from "@/components/ui/Flag";
 import { getModeratorForRank } from "@/lib/guildModerators";
@@ -126,16 +127,16 @@ export function GuildChatModal({ isOpen, country, telegramId, onClose }: GuildCh
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[150] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center"
+      className="fixed inset-0 z-[300] bg-black/85 backdrop-blur-sm flex items-center justify-center"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[440px] h-[90dvh] sm:h-[82vh] bg-[#140807] border-t sm:border border-[#51201B] rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl"
+        className="w-full max-w-[440px] h-[100dvh] sm:h-[85vh] bg-[#140807] sm:border border-[#51201B] sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl"
       >
         {/* Header */}
         <div className="shrink-0 px-3.5 py-3 bg-[#1C0D0C] border-b border-[#301714] flex items-center justify-between gap-2">
@@ -242,7 +243,7 @@ export function GuildChatModal({ isOpen, country, telegramId, onClose }: GuildCh
         {/* Text-Only Input Bar */}
         <form
           onSubmit={handleSend}
-          className="shrink-0 p-2.5 bg-[#1C0D0C] border-t border-[#301714] flex items-center gap-2"
+          className="shrink-0 px-3 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-[#1C0D0C] border-t border-[#301714] flex items-center gap-2"
         >
           <input
             type="text"
@@ -261,6 +262,7 @@ export function GuildChatModal({ isOpen, country, telegramId, onClose }: GuildCh
           </button>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
