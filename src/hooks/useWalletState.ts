@@ -726,7 +726,16 @@ export function useWalletState() {
             }
             if (data.tasks && Array.isArray(data.tasks)) {
               const liveTasks = formatTasksList(data.tasks);
-              setTasks(liveTasks);
+              let pendingIds: number[] = [];
+              try {
+                pendingIds = JSON.parse(localStorage.getItem("cw_pending_social_tasks") || "[]");
+              } catch { }
+              const merged = liveTasks.map((t) =>
+                t.mode === "social_verify" && t.state !== "done" && pendingIds.includes(t.id)
+                  ? { ...t, state: "pending" as TaskState }
+                  : t
+              );
+              setTasks(merged);
             }
             savePersistentData({
               user: data.user,
@@ -1159,6 +1168,12 @@ export function useWalletState() {
             window.open(task.url, "_blank");
           }
         }
+        try {
+          const prevIds: number[] = JSON.parse(localStorage.getItem("cw_pending_social_tasks") || "[]");
+          if (!prevIds.includes(task.id)) {
+            localStorage.setItem("cw_pending_social_tasks", JSON.stringify([...prevIds, task.id]));
+          }
+        } catch { }
         const updatedTasks: Task[] = tasks.map((t) =>
           t.id === task.id ? { ...t, state: "pending" as TaskState } : t
         );
@@ -1597,6 +1612,10 @@ export function useWalletState() {
           showToast(res.error || "Verification failed.", "err");
           return false;
         }
+        try {
+          const prevIds: number[] = JSON.parse(localStorage.getItem("cw_pending_social_tasks") || "[]");
+          localStorage.setItem("cw_pending_social_tasks", JSON.stringify(prevIds.filter((id) => id !== task.id)));
+        } catch { }
         const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
         if (res.user) setUser(res.user);
         if (res.tasks) setTasks(liveTasks);
