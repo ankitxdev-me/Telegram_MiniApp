@@ -89,6 +89,11 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
   } else if (task.mode === "ad" || task.mode === "popup") {
     const dailyLimit = task.max_ads || task.ads_max || 10;
     subText = `${task.ads_done || 0} / ${dailyLimit} completed today`;
+  } else if (task.mode === "social_verify") {
+    subText =
+      task.state === "pending"
+        ? "Tap Verify & enter your social username"
+        : task.description || "Follow / complete & verify username";
   } else if (task.mode === "link") {
     subText =
       visitingCountdown && visitingCountdown > 0
@@ -187,6 +192,10 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
               ? "Watch"
               : task.mode === "popup"
               ? "Visit"
+              : task.mode === "social_verify"
+              ? task.state === "pending"
+                ? "Verify"
+                : "Follow"
               : task.mode === "link"
               ? "Visit"
               : task.mode === "referral"

@@ -1309,6 +1309,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                   >
                     <option value="join">Telegram Channel Join</option>
                     <option value="link">Visit Link / Website</option>
+                    <option value="social_verify">Social Follow + Username Verify (25s)</option>
                     {editingTask && editingTask.mode === "ad" && <option value="ad">In-App Video Ads</option>}
                     {editingTask && editingTask.mode === "guild" && <option value="guild">In-App Country Guild</option>}
                     {editingTask && editingTask.mode === "popup" && <option value="popup">In-App Sponsor Popup</option>}

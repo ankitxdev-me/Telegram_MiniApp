@@ -19,6 +19,7 @@ import { TransactionsModal } from "@/components/interactions/TransactionsModal";
 import { WithdrawalsHistoryModal } from "@/components/interactions/WithdrawalsHistoryModal";
 import { AlertModal } from "@/components/interactions/AlertModal";
 import { MandatoryChannelsModal } from "@/components/interactions/MandatoryChannelsModal";
+import { SocialVerifyModal } from "@/components/interactions/SocialVerifyModal";
 import { TelegramOnlyGate } from "@/components/interactions/TelegramOnlyGate";
 import { ChristmasGarland } from "@/components/decorations/ChristmasGarland";
 import { FallingSnow } from "@/components/decorations/FallingSnow";
@@ -76,6 +77,9 @@ export default function CountryWalletApp() {
     refreshAll,
     claimCheckin,
     handleTaskAction,
+    socialVerifyTask,
+    setSocialVerifyTask,
+    completeSocialVerifyTask,
     openJoinCountryModal,
     confirmJoinCountry,
     handleCopyReferralLink,
@@ -327,6 +331,12 @@ export default function CountryWalletApp() {
           title={alertModal.title}
           message={alertModal.message}
           onClose={() => setAlertModal((prev) => ({ ...prev, isOpen: false }))}
+        />
+
+        <SocialVerifyModal
+          task={socialVerifyTask}
+          onClose={() => setSocialVerifyTask(null)}
+          onComplete={completeSocialVerifyTask}
         />
 
         <MandatoryChannelsModal

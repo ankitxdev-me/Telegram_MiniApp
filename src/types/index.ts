@@ -60,7 +60,7 @@ export interface StreakConfig {
   reward_points: number;
 }
 
-export type TaskMode = 'link' | 'join' | 'ad' | 'popup' | 'adsgram' | 'referral' | 'manual' | 'guild';
+export type TaskMode = 'link' | 'join' | 'ad' | 'popup' | 'adsgram' | 'referral' | 'manual' | 'guild' | 'social_verify';
 export type TaskState = 'available' | 'pending' | 'review' | 'cooldown' | 'done';
 
 export interface Task {

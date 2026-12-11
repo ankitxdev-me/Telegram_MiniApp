@@ -403,6 +403,33 @@ export async function POST(req: Request) {
         if (rewardPoints > 0) {
           await supabaseDB.addPoints(targetUserId, rewardPoints);
         }
+      } else if (task.mode === "social_verify") {
+        const socialUsername = String(data?.socialUsername || "").trim().replace(/^@+/, "");
+        if (socialUsername.length < 2 || socialUsername.length > 64) {
+          return NextResponse.json({
+            ok: false,
+            error: "Please enter a valid social username for verification.",
+          }, { status: 400 });
+        }
+
+        const claimed = await supabaseDB.claimOneTimeTask(targetUserId, task.id);
+        if (!claimed) {
+          return NextResponse.json({
+            ok: false,
+            error: "Task reward has already been claimed!",
+          }, { status: 400 });
+        }
+
+        const rewardUsdt = Number(task.reward_usdt) || 0;
+        const rewardPoints = Number(task.reward_points) || 5;
+
+        if (rewardUsdt > 0) {
+          await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, `${task.title} (@${socialUsername})`);
+        }
+        if (rewardPoints > 0) {
+          await supabaseDB.addPoints(targetUserId, rewardPoints);
+        }
+        await supabaseDB.checkAndAwardReferralReward(targetUserId);
       } else {
         const claimed = await supabaseDB.claimOneTimeTask(targetUserId, task.id);
         if (!claimed) {

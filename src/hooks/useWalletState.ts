@@ -238,6 +238,8 @@ export function useWalletState() {
     message: "",
   });
 
+  const [socialVerifyTask, setSocialVerifyTask] = useState<Task | null>(null);
+
   const [mandatoryChannelsModal, setMandatoryChannelsModal] = useState<{
     isOpen: boolean;
     mode: "app_access" | "checkin";
@@ -1137,6 +1139,35 @@ export function useWalletState() {
         return;
       }
 
+      if (task.mode === "social_verify") {
+        if (task.state === "done") {
+          showToast("Task reward already claimed!", "ok");
+          return;
+        }
+        if (task.state === "pending") {
+          setSocialVerifyTask(task);
+          return;
+        }
+        // First tap: Open the social URL (Instagram / X / etc.)
+        if (task.url && typeof window !== "undefined") {
+          const tg = (window as any).Telegram?.WebApp;
+          if (tg?.openTelegramLink && task.url.includes("t.me/")) {
+            tg.openTelegramLink(task.url);
+          } else if (tg?.openLink && task.url.startsWith("http")) {
+            tg.openLink(task.url);
+          } else {
+            window.open(task.url, "_blank");
+          }
+        }
+        const updatedTasks: Task[] = tasks.map((t) =>
+          t.id === task.id ? { ...t, state: "pending" as TaskState } : t
+        );
+        setTasks(updatedTasks);
+        savePersistentData({ tasks: updatedTasks });
+        showToast("Complete the social task, then tap Verify!", "");
+        return;
+      }
+
       if (task.mode === "link") {
         if (task.state === "done") {
           showToast("Task reward already claimed!", "ok");
@@ -1544,6 +1575,54 @@ export function useWalletState() {
     [user.id, user.telegram_id, sessionToken, triggerConfetti, showToast]
   );
 
+  const completeSocialVerifyTask = useCallback(
+    async (task: Task, socialUsername: string): Promise<boolean> => {
+      try {
+        const r = await fetch("/api/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "task",
+            userId: user.id,
+            telegramId: user.telegram_id,
+            sessionToken,
+            data: {
+              taskId: task.id,
+              socialUsername,
+            },
+          }),
+        });
+        const res = await r.json();
+        if (!res.ok) {
+          showToast(res.error || "Verification failed.", "err");
+          return false;
+        }
+        const liveTasks = res.tasks ? formatTasksList(res.tasks) : tasks;
+        if (res.user) setUser(res.user);
+        if (res.tasks) setTasks(liveTasks);
+        if (res.transactions) setTransactions(res.transactions);
+        if (res.countries) setCountries(res.countries);
+        if (res.guildMembers) setGuildMembers(res.guildMembers);
+        if (res.referralStats) setReferralStats(res.referralStats);
+        if (res.globalLeaderboard) setGlobalLeaderboard(res.globalLeaderboard);
+        if (res.countryLeaderboard) setCountryLeaderboard(res.countryLeaderboard);
+
+        savePersistentData({
+          user: res.user,
+          tasks: liveTasks,
+          transactions: res.transactions,
+        });
+        triggerConfetti(window.innerWidth / 2, window.innerHeight / 2);
+        showToast(`Verified @${socialUsername}! +${fmtU(task.reward_usdt)} USDT earned!`, "ok");
+        return true;
+      } catch {
+        showToast("Network error verifying task.", "err");
+        return false;
+      }
+    },
+    [user.id, user.telegram_id, sessionToken, tasks, savePersistentData, triggerConfetti, showToast]
+  );
+
   return {
     currentTab,
     setCurrentTab,
@@ -1593,6 +1672,9 @@ export function useWalletState() {
     refreshAll,
     claimCheckin,
     handleTaskAction,
+    socialVerifyTask,
+    setSocialVerifyTask,
+    completeSocialVerifyTask,
     openJoinCountryModal,
     confirmJoinCountry,
     handleCopyReferralLink,
