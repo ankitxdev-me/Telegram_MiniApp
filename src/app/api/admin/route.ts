@@ -154,6 +154,24 @@ export async function GET(req: Request) {
       });
     }
 
+    if (tab === "mod_notifications") {
+      const [notifications, countries] = await Promise.all([
+        supabaseDB.adminGetModNotifications(),
+        supabaseDB.getCountries(),
+      ]);
+      const activeGuilds = countries.filter((c: any) => c.members > 0);
+      return NextResponse.json({ ok: true, notifications, guilds: activeGuilds });
+    }
+
+    if (tab === "guild_chat") {
+      const countryCode = searchParams.get("countryCode") || "";
+      if (!countryCode) {
+        return NextResponse.json({ ok: false, error: "countryCode is required" }, { status: 400 });
+      }
+      const chat = await supabaseDB.adminGetGuildChat(countryCode);
+      return NextResponse.json({ ok: true, chat });
+    }
+
     return NextResponse.json({ ok: false, error: "Invalid tab" }, { status: 400 });
   } catch (err: any) {
     console.error("Admin API GET error:", err);
@@ -384,6 +402,19 @@ export async function POST(req: Request) {
         user: updated,
         message: updated.is_banned === 1 ? "User permanently banned & removed from leaderboards" : "User unbanned",
       });
+    }
+
+    if (action === "send_guild_mod_message") {
+      const msg = await supabaseDB.adminSendGuildModMessage(String(body.countryCode || ""), String(body.message || ""));
+      return NextResponse.json({ ok: true, message: msg });
+    }
+
+    if (action === "resolve_mod_notification") {
+      await supabaseDB.adminResolveModNotification(
+        body.id ? Number(body.id) : undefined,
+        body.countryCode ? String(body.countryCode) : undefined
+      );
+      return NextResponse.json({ ok: true });
     }
 
     // 4. Telegram Broadcast (Modern fetch with batching and optional photo)

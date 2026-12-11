@@ -143,6 +143,15 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
   });
   const [isBroadcasting, setIsBroadcasting] = useState(false);
 
+  // @mod Notifications & Guild Moderator Chat State
+  const [modNotifications, setModNotifications] = useState<Array<{ id: number; country_code: string; country_name: string; sender_name: string; message: string; created_at: string }>>([]);
+  const [modChatGuilds, setModChatGuilds] = useState<Array<{ code: string; name: string; members: number; points: number }>>([]);
+  const [modChatOpen, setModChatOpen] = useState(false);
+  const [modChatLoading, setModChatLoading] = useState(false);
+  const [modChatData, setModChatData] = useState<{ country_code: string; country_name: string; rank: number; mod_name: string; messages: any[] } | null>(null);
+  const [modChatInput, setModChatInput] = useState("");
+  const [isSendingModReply, setIsSendingModReply] = useState(false);
+
   // Master Admin Core Security Gate State
   const [masterCodeInput, setMasterCodeInput] = useState("");
   const [isMasterUnlocked, setIsMasterUnlocked] = useState(false);
@@ -293,6 +302,16 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         setNftOrders(data.orders || []);
       }
       if (activeTab === "users") setUsersList(data.users);
+      // Always refresh @mod notifications in background so alerts show on any tab
+      fetch(`/api/admin?tab=mod_notifications&token=${sessionToken || ""}`, { headers: getHeaders() })
+        .then((r) => r.json())
+        .then((mData) => {
+          if (mData.ok) {
+            setModNotifications(mData.notifications || []);
+            setModChatGuilds(mData.guilds || []);
+          }
+        })
+        .catch(() => {});
       if (activeTab === "admins") setAdminsList(data.admins || []);
       if (activeTab === "promos") setPromosList(data.promos || []);
       if (activeTab === "broadcast") {
@@ -522,6 +541,51 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
   };
 
   // Handle User Balance Adjustment
+  const openGuildModChat = async (countryCode?: string) => {
+    setModChatOpen(true);
+    const target = countryCode || modChatData?.country_code || modNotifications[0]?.country_code || modChatGuilds[0]?.code || "in";
+    setModChatLoading(true);
+    try {
+      const res = await fetch(`/api/admin?tab=guild_chat&countryCode=${encodeURIComponent(target)}&token=${sessionToken || ""}`, {
+        headers: getHeaders(),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to load guild chat");
+      setModChatData(data.chat);
+    } catch (err: any) {
+      showToast(err.message, "error");
+    } finally {
+      setModChatLoading(false);
+    }
+  };
+
+  const handleSendModReply = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!modChatData || !modChatInput.trim() || isSendingModReply) return;
+    setIsSendingModReply(true);
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          action: "send_guild_mod_message",
+          countryCode: modChatData.country_code,
+          message: modChatInput.trim(),
+          sessionToken: sessionToken || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to send message");
+      setModChatInput("");
+      setModNotifications((prev) => prev.filter((n) => n.country_code.toLowerCase() !== modChatData.country_code.toLowerCase()));
+      await openGuildModChat(modChatData.country_code);
+    } catch (err: any) {
+      showToast(err.message, "error");
+    } finally {
+      setIsSendingModReply(false);
+    }
+  };
+
   const handleAdjustBalance = async () => {
     if (!adjustModal) return;
     try {
@@ -1451,6 +1515,23 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
 
         <div className="flex items-center gap-1.5">
           <button
+            onClick={() => openGuildModChat(modNotifications[0]?.country_code)}
+            className={`relative px-2 h-7 rounded-lg border flex items-center gap-1 text-[11px] font-bold active:scale-95 ${
+              modNotifications.length > 0
+                ? "bg-[#3A2806] border-[#FFC247] text-[#FFC247]"
+                : "bg-[#21100F] border-[#51201B] text-[#A68F8D] hover:text-white"
+            }`}
+            title="Guild Moderator Chats & @mod Alerts"
+          >
+            <span>💬</span>
+            <span className="hidden sm:inline">Mod Chat</span>
+            {modNotifications.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-[#FF4D55] text-white text-[9px] font-extrabold leading-tight">
+                {modNotifications.length}
+              </span>
+            )}
+          </button>
+          <button
             onClick={fetchData}
             className="w-7 h-7 rounded-lg bg-[#21100F] border border-[#51201B] flex items-center justify-center text-[#A68F8D] hover:text-white active:scale-95 text-xs"
             title="Refresh Data"
@@ -1505,6 +1586,154 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           </button>
         ))}
       </div>
+
+      {/* Global @mod Notification Banner (Visible Anywhere in Admin Panel) */}
+      {modNotifications.length > 0 && (
+        <button
+          type="button"
+          onClick={() => openGuildModChat(modNotifications[0].country_code)}
+          className="w-full px-3.5 py-2 bg-gradient-to-r from-[#3A2806] via-[#2B1B05] to-[#3A2806] border-b border-[#FFC247]/40 flex items-center justify-between gap-2 text-left hover:brightness-110 transition-all flex-shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs animate-pulse">🔔</span>
+            <span className="text-[11px] font-extrabold text-[#FFC247] flex-shrink-0">
+              {modNotifications.length} @mod {modNotifications.length === 1 ? "Question" : "Questions"}:
+            </span>
+            <span className="text-[11px] text-white truncate">
+              [{modNotifications[0].country_name}] {modNotifications[0].sender_name}: &ldquo;{modNotifications[0].message}&rdquo;
+            </span>
+          </div>
+          <span className="text-[10.5px] font-extrabold text-[#00D884] flex-shrink-0">
+            Reply as Mod ›
+          </span>
+        </button>
+      )}
+
+      {/* Guild Moderator Chat Modal */}
+      {modChatOpen && (
+        <div className="fixed inset-0 z-[220] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+          <div className="w-full max-w-lg h-[82vh] rounded-2xl bg-[#1C0D0C] border border-[#FFC247]/50 shadow-2xl flex flex-col overflow-hidden">
+            {/* Header + Guild Selector */}
+            <div className="p-3 bg-[#140807] border-b border-[#301714] space-y-2 flex-shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-[#FFC247] flex items-center gap-1.5">
+                  <span>👑</span>
+                  <span>
+                    Guild Chat {modChatData ? `• ${modChatData.country_name} (#${modChatData.rank})` : ""}
+                  </span>
+                  {modChatData && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#063B2A] text-[#00D884] border border-[#00D884]/40">
+                      Sending as: Mod {modChatData.mod_name}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModChatOpen(false)}
+                  className="px-2 py-1 rounded-lg bg-[#301714] text-xs font-bold text-white"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={modChatData?.country_code || ""}
+                  onChange={(e) => openGuildModChat(e.target.value)}
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#FFC247]"
+                >
+                  {(modChatGuilds.length > 0 ? modChatGuilds : [{ code: "in", name: "India", members: 0, points: 0 }]).map((g, idx) => (
+                    <option key={g.code} value={g.code}>
+                      #{idx + 1} {g.name} ({g.members} members) — Mod {getModeratorForRank(idx + 1)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => openGuildModChat(modChatData?.country_code)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#21100F] border border-[#51201B] text-xs text-[#FFC247] font-bold"
+                >
+                  ↻
+                </button>
+              </div>
+
+              {modNotifications.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                  <span className="text-[10px] text-[#FFC247] font-bold flex-shrink-0">@mod Alerts:</span>
+                  {modNotifications.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => openGuildModChat(n.country_code)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 border ${
+                        modChatData?.country_code === n.country_code
+                          ? "bg-[#FFC247] text-[#1C0D0C] border-[#FFC247]"
+                          : "bg-[#3A2806] text-[#FFC247] border-[#FFC247]/40"
+                      }`}
+                    >
+                      {n.country_name}: {n.sender_name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Messages List */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-[#100706]">
+              {modChatLoading ? (
+                <div className="text-center text-xs text-[#A6B8AE] py-8">Loading guild chat...</div>
+              ) : !modChatData || modChatData.messages.length === 0 ? (
+                <div className="text-center text-xs text-[#A6B8AE] py-8">No messages in this guild yet.</div>
+              ) : (
+                modChatData.messages.map((m) => {
+                  const hasModTag = !m.is_mod && /@mod/i.test(m.message || "");
+                  return (
+                    <div
+                      key={m.id}
+                      className={`p-2.5 rounded-xl border text-xs ${
+                        m.is_mod
+                          ? "bg-[#063B2A]/40 border-[#00D884]/40 ml-6"
+                          : hasModTag
+                          ? "bg-[#3A2806]/50 border-[#FFC247]/60 mr-6"
+                          : "bg-[#21100F] border-[#301714] mr-6"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className={`font-extrabold text-[10.5px] ${m.is_mod ? "text-[#00D884]" : hasModTag ? "text-[#FFC247]" : "text-[#A6B8AE]"}`}>
+                          {m.sender_name}
+                        </span>
+                        <span className="text-[9.5px] text-[#8E7573]">
+                          {new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+                      <div className="text-white break-words">{m.message}</div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Reply Input as Guild Moderator */}
+            <form onSubmit={handleSendModReply} className="p-3 bg-[#140807] border-t border-[#301714] flex items-center gap-2 flex-shrink-0">
+              <input
+                type="text"
+                value={modChatInput}
+                onChange={(e) => setModChatInput(e.target.value)}
+                placeholder={modChatData ? `Reply as 👑 Mod ${modChatData.mod_name}...` : "Type reply..."}
+                maxLength={500}
+                className="flex-1 px-3 py-2 rounded-xl bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+              />
+              <button
+                type="submit"
+                disabled={isSendingModReply || !modChatInput.trim()}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#00D884] to-[#008F59] text-[#041A11] text-xs font-extrabold disabled:opacity-50"
+              >
+                {isSendingModReply ? "..." : "Send"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Main Admin Scrollable Viewport */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">

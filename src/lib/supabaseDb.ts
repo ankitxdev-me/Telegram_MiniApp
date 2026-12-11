@@ -3,6 +3,7 @@ import dns from "node:dns";
 import crypto from "crypto";
 import { sendTelegramMessage } from "@/lib/telegram";
 import { WORLD_COUNTRIES } from "../data/worldCountries";
+import { getModeratorForRank } from "./guildModerators";
 
 try {
   dns.setDefaultResultOrder("ipv4first");
@@ -251,6 +252,9 @@ async function initSchema(): Promise<void> {
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
 
+      ALTER TABLE guild_messages ALTER COLUMN user_id DROP NOT NULL;
+      ALTER TABLE guild_messages ADD COLUMN IF NOT EXISTS is_mod INT DEFAULT 0;
+      ALTER TABLE guild_messages ADD COLUMN IF NOT EXISTS mod_handled INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
@@ -1344,9 +1348,9 @@ export const supabaseDB = {
     }
 
     const res = await pool.query(
-      `SELECT id, country_code, user_id, sender_name, message, created_at
+      `SELECT id, country_code, user_id, sender_name, message, COALESCE(is_mod, 0) as is_mod, created_at
        FROM (
-         SELECT id, country_code, user_id, sender_name, message, created_at
+         SELECT id, country_code, user_id, sender_name, message, is_mod, created_at
          FROM guild_messages
          WHERE country_code = $1
          ORDER BY id DESC
@@ -1359,11 +1363,12 @@ export const supabaseDB = {
     return res.rows.map((m: any) => ({
       id: Number(m.id),
       country_code: String(m.country_code),
-      user_id: Number(m.user_id),
+      user_id: m.user_id !== null ? Number(m.user_id) : 0,
       sender_name: String(m.sender_name || "Member"),
       message: String(m.message || ""),
+      is_mod: Number(m.is_mod) === 1,
       created_at: m.created_at ? new Date(m.created_at).toISOString() : new Date().toISOString(),
-      is_me: Number(m.user_id) === Number(userId),
+      is_me: m.user_id !== null && Number(m.user_id) === Number(userId),
     }));
   },
 
@@ -1404,6 +1409,133 @@ export const supabaseDB = {
       created_at: m.created_at ? new Date(m.created_at).toISOString() : new Date().toISOString(),
       is_me: true,
     };
+  },
+
+  adminGetModNotifications: async () => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const res = await pool.query(`
+      SELECT gm.id, gm.country_code, COALESCE(c.name, UPPER(gm.country_code)) as country_name,
+             gm.user_id, gm.sender_name, gm.message, gm.created_at
+      FROM guild_messages gm
+      LEFT JOIN countries c ON LOWER(c.code) = LOWER(gm.country_code)
+      WHERE COALESCE(gm.is_mod, 0) = 0
+        AND gm.message ILIKE '%@mod%'
+        AND COALESCE(gm.mod_handled, 0) = 0
+      ORDER BY gm.id DESC
+      LIMIT 40
+    `);
+    return res.rows.map((r: any) => ({
+      id: Number(r.id),
+      country_code: String(r.country_code),
+      country_name: String(r.country_name || r.country_code),
+      user_id: r.user_id !== null ? Number(r.user_id) : 0,
+      sender_name: String(r.sender_name || "Member"),
+      message: String(r.message || ""),
+      created_at: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    }));
+  },
+
+  adminGetGuildChat: async (countryCode: string) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const cleanCode = String(countryCode || "").trim().toLowerCase();
+    const countries = await supabaseDB.getCountries();
+    const active = countries
+      .filter((c: any) => Number(c.members) > 0)
+      .sort((a: any, b: any) => Number(b.points) - Number(a.points) || Number(b.members) - Number(a.members));
+    const idx = active.findIndex((c: any) => String(c.code).toLowerCase() === cleanCode);
+    const rank = idx >= 0 ? idx + 1 : 1;
+    const countryObj = countries.find((c: any) => String(c.code).toLowerCase() === cleanCode);
+    const modName = getModeratorForRank(rank);
+
+    const res = await pool.query(
+      `SELECT id, country_code, user_id, sender_name, message, COALESCE(is_mod, 0) as is_mod, COALESCE(mod_handled, 0) as mod_handled, created_at
+       FROM (
+         SELECT id, country_code, user_id, sender_name, message, is_mod, mod_handled, created_at
+         FROM guild_messages
+         WHERE LOWER(country_code) = $1
+         ORDER BY id DESC
+         LIMIT 80
+       ) sub
+       ORDER BY id ASC`,
+      [cleanCode]
+    );
+
+    return {
+      country_code: cleanCode,
+      country_name: countryObj?.name || cleanCode.toUpperCase(),
+      rank,
+      mod_name: modName,
+      messages: res.rows.map((m: any) => ({
+        id: Number(m.id),
+        country_code: String(m.country_code),
+        user_id: m.user_id !== null ? Number(m.user_id) : 0,
+        sender_name: String(m.sender_name || "Member"),
+        message: String(m.message || ""),
+        is_mod: Number(m.is_mod) === 1,
+        mod_handled: Number(m.mod_handled) === 1,
+        created_at: m.created_at ? new Date(m.created_at).toISOString() : new Date().toISOString(),
+      })),
+    };
+  },
+
+  adminSendGuildModMessage: async (countryCode: string, rawMessage: string) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const cleanCode = String(countryCode || "").trim().toLowerCase();
+    if (!cleanCode) throw new Error("Country code is required.");
+
+    const text = String(rawMessage || "").replace(/\s+/g, " ").trim();
+    if (!text) throw new Error("Message cannot be empty.");
+    if (text.length > 500) throw new Error("Message is too long (max 500 characters).");
+
+    const countries = await supabaseDB.getCountries();
+    const active = countries
+      .filter((c: any) => Number(c.members) > 0)
+      .sort((a: any, b: any) => Number(b.points) - Number(a.points) || Number(b.members) - Number(a.members));
+    const idx = active.findIndex((c: any) => String(c.code).toLowerCase() === cleanCode);
+    const rank = idx >= 0 ? idx + 1 : 1;
+    const modName = getModeratorForRank(rank);
+    const senderName = `👑 Mod ${modName}`;
+
+    const res = await pool.query(
+      `INSERT INTO guild_messages (country_code, user_id, sender_name, message, is_mod, mod_handled)
+       VALUES ($1, NULL, $2, $3, 1, 1)
+       RETURNING id, country_code, user_id, sender_name, message, is_mod, created_at`,
+      [cleanCode, senderName, text]
+    );
+
+    await pool.query(
+      `UPDATE guild_messages SET mod_handled = 1
+       WHERE LOWER(country_code) = $1 AND message ILIKE '%@mod%' AND COALESCE(mod_handled, 0) = 0`,
+      [cleanCode]
+    );
+
+    const m = res.rows[0];
+    return {
+      id: Number(m.id),
+      country_code: String(m.country_code),
+      user_id: 0,
+      sender_name: String(m.sender_name),
+      message: String(m.message),
+      is_mod: true,
+      created_at: m.created_at ? new Date(m.created_at).toISOString() : new Date().toISOString(),
+    };
+  },
+
+  adminResolveModNotification: async (id?: number, countryCode?: string) => {
+    await ensureSchema();
+    const pool = getSupabasePool();
+    if (id && id > 0) {
+      await pool.query("UPDATE guild_messages SET mod_handled = 1 WHERE id = $1", [id]);
+    } else if (countryCode) {
+      await pool.query(
+        "UPDATE guild_messages SET mod_handled = 1 WHERE LOWER(country_code) = LOWER($1) AND message ILIKE '%@mod%'",
+        [countryCode]
+      );
+    }
+    return { ok: true };
   },
 
   getGlobalLeaderboard: async (currentUserId?: number) => {
