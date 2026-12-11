@@ -120,7 +120,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
   });
 
   // Balance Adjustment State
-  const [adjustModal, setAdjustModal] = useState<{ user: any; amount: string; reason: string } | null>(null);
+  const [adjustModal, setAdjustModal] = useState<{ user: any; amount: string; points: string; reason: string } | null>(null);
   const [userDetailsModal, setUserDetailsModal] = useState<any | null>(null);
   const [isLoadingUserDetails, setIsLoadingUserDetails] = useState(false);
   const [userDetailsTab, setUserDetailsTab] = useState<"transactions" | "referrals" | "tasks" | "withdrawals" | "nfts">("transactions");
@@ -523,10 +523,13 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
 
   // Handle User Balance Adjustment
   const handleAdjustBalance = async () => {
-    if (!adjustModal || !adjustModal.amount) return;
+    if (!adjustModal) return;
     try {
-      const amount = parseFloat(adjustModal.amount);
-      if (isNaN(amount) || amount === 0) throw new Error("Enter a valid non-zero amount");
+      const amount = adjustModal.amount.trim() ? parseFloat(adjustModal.amount) : 0;
+      const points = adjustModal.points.trim() ? parseInt(adjustModal.points, 10) : 0;
+      if (isNaN(amount) || isNaN(points) || (amount === 0 && points === 0)) {
+        throw new Error("Enter a valid non-zero USDT amount or points adjustment");
+      }
 
       const res = await fetch("/api/admin", {
         method: "POST",
@@ -535,13 +538,17 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           action: "adjust_balance",
           user_id: adjustModal.user.id,
           amount,
+          points,
           reason: adjustModal.reason || "Admin Adjustment",
           sessionToken: sessionToken || undefined,
         }),
       });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error);
-      showToast(`Balance updated: ${amount > 0 ? "+" : ""}${amount} USDT`);
+      const parts: string[] = [];
+      if (amount !== 0) parts.push(`${amount > 0 ? "+" : ""}${amount} USDT`);
+      if (points !== 0) parts.push(`${points > 0 ? "+" : ""}${points} pts`);
+      showToast(`Updated: ${parts.join(" & ")}`);
       setAdjustModal(null);
       fetchData();
     } catch (err: any) {
@@ -1112,23 +1119,37 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         <div className="fixed inset-0 z-[210] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm p-4 rounded-2xl bg-[#21100F] border border-[#D71920] space-y-3 shadow-2xl">
             <div className="text-sm font-extrabold text-white">
-              Adjust Balance: {adjustModal.user.first_name || adjustModal.user.username}
+              Adjust Balance &amp; Points: {adjustModal.user.first_name || adjustModal.user.username}
             </div>
             <div className="text-xs text-[#A6B8AE]">
-              Current Balance: <span className="text-[#00D884] font-bold">${adjustModal.user.balance_usdt?.toFixed(2)} USDT</span>
+              Balance: <span className="text-[#00D884] font-bold">${adjustModal.user.balance_usdt?.toFixed(2)} USDT</span>
+              {" • "}
+              Points: <span className="text-[#FFC247] font-bold">{(adjustModal.user.points || 0).toLocaleString()} pts</span>
             </div>
             <div>
               <label className="text-[11px] text-[#A6B8AE] font-semibold">
-                Amount to Add / Deduct (use minus for deduction, e.g. -5.00)
+                USDT to Add / Deduct (use minus for deduction, e.g. -5.00)
               </label>
               <input
                 type="number"
                 step="0.01"
-                required
                 value={adjustModal.amount}
                 onChange={(e) => setAdjustModal({ ...adjustModal, amount: e.target.value })}
                 placeholder="e.g. 5.00 or -2.50"
                 className="w-full mt-1 px-3 py-2 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-[#A6B8AE] font-semibold">
+                Points to Add / Deduct (use minus for deduction, e.g. -1000)
+              </label>
+              <input
+                type="number"
+                step="1"
+                value={adjustModal.points}
+                onChange={(e) => setAdjustModal({ ...adjustModal, points: e.target.value })}
+                placeholder="e.g. 500 or -10285"
+                className="w-full mt-1 px-3 py-2 rounded-xl bg-[#140807] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#FFC247]"
               />
             </div>
             <div>
@@ -2750,6 +2771,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                   <div className="text-right flex-shrink-0">
                     <div className="text-sm font-extrabold text-[#00D884]">
                       ${u.balance_usdt?.toFixed(2)} USDT
+                      <span className="text-[10.5px] text-[#FFC247] font-bold ml-1.5">• {(u.points || 0).toLocaleString()} pts</span>
                     </div>
                     <div className="flex items-center justify-end gap-1.5 mt-1">
                       <button
@@ -2759,7 +2781,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                         Activity ›
                       </button>
                       <button
-                        onClick={() => setAdjustModal({ user: u, amount: "", reason: "" })}
+                        onClick={() => setAdjustModal({ user: u, amount: "", points: "", reason: "" })}
                         className="px-2.5 py-1 rounded-lg bg-[#301714] border border-[#71302A] text-[10.5px] font-bold text-white hover:bg-[#421411]"
                       >
                         Adjust

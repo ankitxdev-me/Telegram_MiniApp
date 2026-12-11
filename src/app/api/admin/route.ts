@@ -363,12 +363,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, result });
     }
 
-    // 3. User Balance Adjustment (Strictly Master Admin Only)
+    // 3. User Balance & Points Adjustment (Strictly Master Admin Only)
     if (action === "adjust_balance") {
       if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
         return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can adjust balances" }, { status: 403 });
       }
-      const result = await supabaseDB.adminAdjustUserBalance(Number(body.user_id), Number(body.amount), body.reason);
+      const amount = Number(body.amount) || 0;
+      const points = Math.trunc(Number(body.points) || 0);
+      if (amount === 0 && points === 0) {
+        return NextResponse.json({ ok: false, error: "Enter a non-zero USDT amount or points adjustment" }, { status: 400 });
+      }
+      const result = await supabaseDB.adminAdjustUserBalance(Number(body.user_id), amount, body.reason, points);
       return NextResponse.json({ ok: true, user: result });
     }
 

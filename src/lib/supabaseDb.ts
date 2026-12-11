@@ -2066,6 +2066,7 @@ export const supabaseDB = {
     const pool = getSupabasePool();
     let query = `
       SELECT u.id, u.telegram_id, u.username, u.first_name, u.last_name, u.balance_usdt,
+             COALESCE(u.country_points, 0) as points,
              u.country_code, u.country_name, u.streak, u.created_at, u.last_active_at,
              COALESCE(u.is_banned, 0) as is_banned,
              (SELECT COUNT(*) FROM users r WHERE r.referred_by_id = u.id) as referral_count
@@ -2079,6 +2080,7 @@ export const supabaseDB = {
       ...u,
       id: Number(u.id),
       balance_usdt: Number(u.balance_usdt) || 0,
+      points: Number(u.points) || 0,
       streak: Number(u.streak) || 0,
       is_banned: Number(u.is_banned) === 1 ? 1 : 0,
       referral_count: Number(u.referral_count) || 0,
@@ -2174,18 +2176,38 @@ export const supabaseDB = {
     };
   },
 
-  adminAdjustUserBalance: async (userId: number, amount: number, reason?: string) => {
+  adminAdjustUserBalance: async (userId: number, amount: number, reason?: string, pointsDelta = 0) => {
     await ensureSchema();
     const pool = getSupabasePool();
-    await pool.query("UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2", [amount, userId]);
+    const cleanAmount = Number(amount) || 0;
+    const cleanPoints = Math.trunc(Number(pointsDelta) || 0);
+
+    if (cleanAmount !== 0) {
+      await pool.query("UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2", [cleanAmount, userId]);
+    }
+    if (cleanPoints !== 0) {
+      await pool.query("UPDATE users SET country_points = GREATEST(0, COALESCE(country_points, 0) + $1) WHERE id = $2", [cleanPoints, userId]);
+      await supabaseDB.getCountries();
+    }
+
     const txId = `tx_${Date.now()}_adj`;
+    const pointsNote = cleanPoints !== 0 ? ` (${cleanPoints > 0 ? "+" : ""}${cleanPoints} pts)` : "";
+    const desc = `${reason || "Admin Balance Adjustment"}${cleanAmount === 0 && pointsNote ? pointsNote : ""}`;
     await pool.query(
       "INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES ($1, $2, 'admin_adjustment', $3, $4)",
-      [txId, userId, amount, reason || "Admin Balance Adjustment"]
+      [txId, userId, cleanAmount, desc]
     );
-    const res = await pool.query("SELECT id, telegram_id, username, balance_usdt FROM users WHERE id = $1", [userId]);
+
+    const res = await pool.query("SELECT id, telegram_id, username, balance_usdt, COALESCE(country_points, 0) as points FROM users WHERE id = $1", [userId]);
     const row = res.rows[0];
-    return row ? { ...row, id: Number(row.id), balance_usdt: Number(row.balance_usdt) || 0 } : null;
+    return row
+      ? {
+          ...row,
+          id: Number(row.id),
+          balance_usdt: Number(row.balance_usdt) || 0,
+          points: Number(row.points) || 0,
+        }
+      : null;
   },
 
   adminToggleUserBan: async (userId: number, isBanned: number) => {
