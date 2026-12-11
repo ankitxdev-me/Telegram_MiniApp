@@ -141,6 +141,13 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     promoCode: "",
     rewardAmount: "0.50 USDT",
   });
+  const [showWeeklyGuildPromo, setShowWeeklyGuildPromo] = useState(false);
+  const [weeklyPromoConfig, setWeeklyPromoConfig] = useState({
+    weekPrefix: "WK1",
+    topReward: "5",
+    minReward: "2",
+  });
+  const [isSendingWeeklyPromo, setIsSendingWeeklyPromo] = useState(false);
   const [isBroadcasting, setIsBroadcasting] = useState(false);
 
   // Master Admin Core Security Gate State
@@ -3129,7 +3136,118 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                   >
                     👑 Guild Mod Promo
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowWeeklyGuildPromo((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg border text-[10.5px] font-bold transition-all ${
+                      showWeeklyGuildPromo
+                        ? "bg-[#3A2806] border-[#FFC247] text-[#FFC247]"
+                        : "bg-[#140807] border-[#51201B] text-[#A6B8AE] hover:text-[#FFC247] hover:border-[#FFC247]"
+                    }`}
+                  >
+                    🏆 Weekly All-Guild Promos (${weeklyPromoConfig.topReward || "5"}→${weeklyPromoConfig.minReward || "2"})
+                  </button>
                 </div>
+
+                {showWeeklyGuildPromo && (() => {
+                  const parsedTop = parseFloat(weeklyPromoConfig.topReward);
+                  const parsedMin = parseFloat(weeklyPromoConfig.minReward);
+                  const topVal = Math.max(0.01, Number.isFinite(parsedTop) ? parsedTop : 5);
+                  const minVal = Math.max(0.01, Math.min(topVal, Number.isFinite(parsedMin) ? parsedMin : 2));
+                  const prefix = (weeklyPromoConfig.weekPrefix || "WK1").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12) || "WK1";
+                  const totalG = broadcastGuilds.length;
+                  const totalM = broadcastGuilds.reduce((s, g) => s + (g.members || 0), 0);
+                  const previewRows = broadcastGuilds.map((g, i) => {
+                    const r = i + 1;
+                    const amt = totalG <= 1 ? topVal : Number((topVal - ((r - 1) / (totalG - 1)) * (topVal - minVal)).toFixed(2));
+                    return { ...g, rank: r, mod: getModeratorForRank(r), promoCode: `${prefix}_${g.code.toUpperCase()}`, reward: amt };
+                  });
+                  return (
+                    <div className="mt-2.5 p-3 rounded-xl bg-[#140807] border border-[#FFC247]/40 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="text-[11px] font-extrabold text-[#FFC247]">
+                          🏆 Weekly All-Guild Promo Generator &amp; Broadcast ({totalG} Guilds • {totalM} Members)
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[10px] text-[#A6B8AE] font-semibold block mb-1">Week Prefix</label>
+                          <input
+                            type="text"
+                            value={weeklyPromoConfig.weekPrefix}
+                            onChange={(e) => setWeeklyPromoConfig((c) => ({ ...c, weekPrefix: e.target.value.toUpperCase() }))}
+                            placeholder="WK1"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white font-mono uppercase focus:outline-none focus:border-[#FFC247]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-[#A6B8AE] font-semibold block mb-1">Max Reward ($ Top #1)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={weeklyPromoConfig.topReward}
+                            onChange={(e) => setWeeklyPromoConfig((c) => ({ ...c, topReward: e.target.value }))}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#FFC247]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-[#A6B8AE] font-semibold block mb-1">Min Reward ($ Last)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={weeklyPromoConfig.minReward}
+                            onChange={(e) => setWeeklyPromoConfig((c) => ({ ...c, minReward: e.target.value }))}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[#0B0808] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#FFC247]"
+                          />
+                        </div>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto rounded-lg bg-[#0B0808] border border-[#301714] divide-y divide-[#301714]/60 text-[10.5px]">
+                        {previewRows.map((row) => (
+                          <div key={row.code} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <span className="text-white font-semibold truncate">
+                              #{row.rank} {row.name} <span className="text-[#A6B8AE]">({row.members})</span>
+                            </span>
+                            <span className="text-[#FFC247] font-mono">{row.mod}</span>
+                            <span className="text-[#5AC8FA] font-mono">{row.promoCode}</span>
+                            <span className="text-[#00D884] font-extrabold">${row.reward.toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSendingWeeklyPromo || totalG === 0}
+                        onClick={async () => {
+                          if (!confirm(`Generate ${totalG} unique promo codes (${prefix}_*) from $${topVal.toFixed(2)} down to $${minVal.toFixed(2)} and send Moderator DMs to all ${totalM} guild members?`)) return;
+                          setIsSendingWeeklyPromo(true);
+                          try {
+                            const res = await fetch("/api/admin", {
+                              method: "POST",
+                              headers: getHeaders(),
+                              body: JSON.stringify({
+                                action: "weekly_guild_promo_broadcast",
+                                weekPrefix: prefix,
+                                topReward: topVal,
+                                minReward: minVal,
+                                sessionToken: sessionToken || undefined,
+                              }),
+                            });
+                            const data = await res.json();
+                            if (!data.ok) throw new Error(data.error);
+                            showToast(`Done! ${data.guildsProcessed} promos created, ${data.totalSent} DMs sent (${data.totalFailed} failed).`);
+                            fetchData();
+                          } catch (err: any) {
+                            showToast(err.message, "error");
+                          } finally {
+                            setIsSendingWeeklyPromo(false);
+                          }
+                        }}
+                        className="w-full py-2 rounded-lg bg-gradient-to-r from-[#FFC247] to-[#FF9500] text-[#1C0D0C] text-[11px] font-extrabold disabled:opacity-50"
+                      >
+                        {isSendingWeeklyPromo ? "Creating Promos & Sending DMs..." : `🚀 Generate ${totalG} Promos & Send Guild Broadcasts`}
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {showModTemplateBuilder && (
                   <div className="mt-2.5 p-3 rounded-xl bg-[#140807] border border-[#00D884]/40 space-y-2">

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { supabaseDB, isAdminTelegramId, isMasterAdmin, verifyTelegramAuth } from "@/lib/supabaseDb";
 import { verifyBotIsChannelAdmin } from "@/lib/telegram";
+import { getModeratorForRank } from "@/lib/guildModerators";
 
 export const dynamic = "force-dynamic";
 
@@ -475,6 +476,122 @@ export async function POST(req: Request) {
         sent: sentCount,
         failed: failCount,
         total: userIds.length,
+      });
+    }
+
+    // 4b. Weekly Guild-Wise Promo Code Generator + Moderator Broadcast ($5 -> $2)
+    if (action === "weekly_guild_promo_broadcast") {
+      if (!isMasterAdmin(verification.adminId) && verification.adminId !== "master_code" && verification.adminId !== "secret_key") {
+        return NextResponse.json({ ok: false, error: "Forbidden: Only Master Admin can send weekly guild promos" }, { status: 403 });
+      }
+      if (!BOT_TOKEN) {
+        return NextResponse.json({ ok: false, error: "BOT_TOKEN is not configured on server" }, { status: 500 });
+      }
+
+      const rawPrefix = String(body.weekPrefix || "WK1").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12);
+      if (rawPrefix.length < 2) {
+        return NextResponse.json({ ok: false, error: "Week prefix must be at least 2 characters (e.g. WK1)" }, { status: 400 });
+      }
+      const topReward = Math.max(0.01, Number(body.topReward) || 5);
+      const minReward = Math.max(0.01, Math.min(topReward, Number(body.minReward) || 2));
+
+      const allCountries = await supabaseDB.getCountries();
+      const activeGuilds = allCountries
+        .filter((c) => Number(c.members) > 0)
+        .sort((a, b) => Number(b.points) - Number(a.points) || Number(b.members) - Number(a.members));
+
+      if (activeGuilds.length === 0) {
+        return NextResponse.json({ ok: false, error: "No active guilds found" }, { status: 400 });
+      }
+
+      const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://christmas-wallet.onrender.com";
+      const replyMarkup = {
+        inline_keyboard: [[{ text: "🚀 Open Christmas Wallet", web_app: { url: appUrl } }]],
+      };
+
+      const totalGuilds = activeGuilds.length;
+      const details: Array<{ rank: number; code: string; name: string; mod: string; promoCode: string; reward: number; sent: number; failed: number }> = [];
+      let totalSent = 0;
+      let totalFailed = 0;
+
+      for (let idx = 0; idx < totalGuilds; idx++) {
+        const guild = activeGuilds[idx];
+        const rank = idx + 1;
+        const reward = totalGuilds <= 1
+          ? Number(topReward.toFixed(2))
+          : Number((topReward - ((rank - 1) / (totalGuilds - 1)) * (topReward - minReward)).toFixed(2));
+        const modName = getModeratorForRank(rank);
+        const promoCode = `${rawPrefix}_${guild.code.toUpperCase()}`;
+
+        await supabaseDB.adminCreatePromo({
+          code: promoCode,
+          reward_usdt: reward,
+          reward_points: 0,
+          max_claims: Math.max(Number(guild.members) || 1, 1),
+        });
+
+        const msg =
+          `👋 <b>Hello! I am ${modName}, your Guild Moderator.</b> 👑\n\n` +
+          `Based on your <b>weekly performance</b> in the <b>${guild.name} Guild</b> (Rank <b>#${rank}</b>), we are rewarding all <b>Guild members</b> with an exclusive Promo Code! 🎁\n\n` +
+          `🏷️ <b>Promo Code:</b> <code>${promoCode}</code>\n` +
+          `💰 <b>Reward:</b> +$${reward.toFixed(2)} USDT\n\n` +
+          `📅 <b>Weekly Rewards Every Week:</b>\n` +
+          `This is <b>not just for one week</b> — every week you will receive a Guild Performance Reward! This week is a starting amount, and next week you can earn even bigger rewards if your guild performs well and completes tasks on the system! 🚀\n\n` +
+          `👇 <b>How to Claim:</b>\n` +
+          `Send <code>/claim ${promoCode}</code> right here in @ChristmasWalletBot to claim your reward!`;
+
+        const userIds = await supabaseDB.getGuildTelegramIds(guild.code);
+        let guildSent = 0;
+        let guildFailed = 0;
+        const BATCH_SIZE = 20;
+        for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
+          const batch = userIds.slice(i, i + BATCH_SIZE);
+          await Promise.all(
+            batch.map(async (tgId) => {
+              try {
+                const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    chat_id: tgId,
+                    text: msg,
+                    parse_mode: "HTML",
+                    reply_markup: replyMarkup,
+                  }),
+                });
+                const resData = await res.json();
+                if (resData.ok) guildSent++;
+                else guildFailed++;
+              } catch {
+                guildFailed++;
+              }
+            })
+          );
+          if (i + BATCH_SIZE < userIds.length) {
+            await new Promise((r) => setTimeout(r, 60));
+          }
+        }
+
+        totalSent += guildSent;
+        totalFailed += guildFailed;
+        details.push({
+          rank,
+          code: guild.code,
+          name: guild.name,
+          mod: modName,
+          promoCode,
+          reward,
+          sent: guildSent,
+          failed: guildFailed,
+        });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        guildsProcessed: details.length,
+        totalSent,
+        totalFailed,
+        details,
       });
     }
 
