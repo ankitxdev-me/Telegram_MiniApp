@@ -1382,10 +1382,16 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                 </div>
               </div>
 
-              {["join", "link"].includes(taskForm.mode) ? (
+              {["join", "link", "social_verify"].includes(taskForm.mode) ? (
                 <div>
                   <label className="text-[11px] text-[#A6B8AE] font-semibold flex items-center justify-between mb-1">
-                    <span>{taskForm.mode === "join" ? "Target Channel (@handle or link)" : "Target URL (https://...)"}</span>
+                    <span>
+                      {taskForm.mode === "join"
+                        ? "Target Channel (@handle or link)"
+                        : taskForm.mode === "social_verify"
+                        ? "Social Link (Instagram / X / etc. https://...)"
+                        : "Target URL (https://...)"}
+                    </span>
                     <span className="text-[10px] text-[#FFC247] font-bold">Required</span>
                   </label>
                   <input
@@ -1396,7 +1402,13 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       setTaskForm((prev) => ({ ...prev, url: e.target.value }));
                       setAdminCheckResult(null);
                     }}
-                    placeholder={taskForm.mode === "join" ? "@MyChannel or https://t.me/MyChannel" : "https://x.com/... or https://..."}
+                    placeholder={
+                      taskForm.mode === "join"
+                        ? "@MyChannel or https://t.me/MyChannel"
+                        : taskForm.mode === "social_verify"
+                        ? "https://instagram.com/... or https://x.com/..."
+                        : "https://x.com/... or https://..."
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-[#100706] border border-[#51201B] text-xs text-white focus:outline-none focus:border-[#00D884]"
                   />
 
