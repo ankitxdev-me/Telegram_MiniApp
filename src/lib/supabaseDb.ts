@@ -797,9 +797,15 @@ export const supabaseDB = {
               WHEN (
                 SELECT COUNT(*) FROM transactions tx
                 WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
-                  AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+                  AND tx.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
               ) >= COALESCE(NULLIF(t.max_ads, 0), 10)
               THEN 'done'
+              WHEN (
+                SELECT COUNT(*) FROM transactions tx
+                WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+                  AND tx.created_at > NOW() - INTERVAL '3 hours'
+              ) >= 2
+              THEN 'cooldown'
               ELSE 'available'
             END
           )
@@ -828,9 +834,15 @@ export const supabaseDB = {
               WHEN (
                 SELECT COUNT(*) FROM transactions tx
                 WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
-                  AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+                  AND tx.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
               ) >= COALESCE(NULLIF(t.max_ads, 0), 10)
               THEN 'done'
+              WHEN (
+                SELECT COUNT(*) FROM transactions tx
+                WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+                  AND tx.created_at > NOW() - INTERVAL '3 hours'
+              ) >= 2
+              THEN 'cooldown'
               ELSE 'available'
             END
           )
@@ -857,10 +869,23 @@ export const supabaseDB = {
           WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN (
             SELECT COUNT(*)::INT FROM transactions tx
             WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
-              AND DATE(tx.created_at AT TIME ZONE 'UTC') = CURRENT_DATE
+              AND tx.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
           )
           ELSE COALESCE(ut.ads_done, 0)
         END) as ads_done,
+        (CASE
+          WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') AND (
+            SELECT COUNT(*) FROM transactions tx
+            WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+              AND tx.created_at > NOW() - INTERVAL '3 hours'
+          ) >= 2 THEN (
+            SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM ((MIN(tx.created_at) + INTERVAL '3 hours') - NOW()))))::INT
+            FROM transactions tx
+            WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
+              AND tx.created_at > NOW() - INTERVAL '3 hours'
+          )
+          ELSE 0
+        END) as reset_in,
         COALESCE(ut.links_done, 0) as links_done
        FROM tasks t
        LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = $1
@@ -877,6 +902,7 @@ export const supabaseDB = {
       max_ads: (t.mode === "ad" || t.mode === "popup") ? (Number(t.max_ads) || 10) : (Number(t.max_ads) || 0),
       total_links: Number(t.total_links) || 1,
       ads_done: Number(t.ads_done) || 0,
+      reset_in: Number(t.reset_in) || 0,
       links_done: Number(t.links_done) || 0,
       is_system: Number(t.is_system) || 0,
       is_active: t.is_active === 0 ? 0 : 1,
@@ -973,12 +999,14 @@ export const supabaseDB = {
     return res.rows.length > 0;
   },
 
-  getAdCompletionsToday: async (userId: number, taskTitle: string): Promise<{ countToday: number; secondsSinceLast: number | null }> => {
+  getAdCompletionsToday: async (userId: number, taskTitle: string): Promise<{ countToday: number; secondsSinceLast: number | null; batchCount3h: number; batchResetIn: number }> => {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
       `SELECT
-        COUNT(*) FILTER (WHERE DATE(created_at AT TIME ZONE 'UTC') = CURRENT_DATE)::INT as cnt_today,
+        COUNT(*) FILTER (WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC'))::INT as cnt_today,
+        COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '3 hours')::INT as cnt_3h,
+        CEIL(EXTRACT(EPOCH FROM ((MIN(created_at) FILTER (WHERE created_at > NOW() - INTERVAL '3 hours') + INTERVAL '3 hours') - NOW()))) as batch_reset_secs,
         EXTRACT(EPOCH FROM (NOW() - MAX(created_at))) as secs_since_last
        FROM transactions
        WHERE user_id = $1 AND type = 'task_reward' AND description = $2`,
@@ -987,6 +1015,8 @@ export const supabaseDB = {
     const row = res.rows[0];
     return {
       countToday: Number(row?.cnt_today) || 0,
+      batchCount3h: Number(row?.cnt_3h) || 0,
+      batchResetIn: row?.batch_reset_secs !== null && row?.batch_reset_secs !== undefined ? Math.max(1, Number(row.batch_reset_secs)) : 0,
       secondsSinceLast: row?.secs_since_last !== null && row?.secs_since_last !== undefined ? Number(row.secs_since_last) : null,
     };
   },
@@ -1000,6 +1030,138 @@ export const supabaseDB = {
       [nonce]
     );
     return res.rows.length > 0;
+  },
+
+  claimAdRewardAtomic: async (params: {
+    userId: number;
+    taskId: number;
+    taskTitle: string;
+    nonce: string;
+    dailyLimit: number;
+    cooldownSeconds: number;
+    rewardUsdt: number;
+    rewardPoints: number;
+  }): Promise<{ ok: boolean; status?: number; error?: string; nextCount?: number }> => {
+    const { userId, taskId, taskTitle, nonce, dailyLimit, cooldownSeconds, rewardUsdt, rewardPoints } = params;
+    if (!nonce) return { ok: false, status: 403, error: "Invalid ad verification token." };
+    await ensureSchema();
+    const pool = getSupabasePool();
+    const client = await pool.connect();
+
+    try {
+      await client.query("BEGIN");
+
+      // Serialize all concurrent ad claims for this user so no race condition can bypass limits
+      const userRes = await client.query(
+        "SELECT id, country_code FROM users WHERE id = $1 FOR UPDATE",
+        [userId]
+      );
+      if (userRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return { ok: false, status: 404, error: "User not found." };
+      }
+      const countryCode = userRes.rows[0].country_code;
+
+      // Single-use nonce check inside the same transaction
+      const nonceRes = await client.query(
+        "INSERT INTO used_ad_tokens (nonce) VALUES ($1) ON CONFLICT (nonce) DO NOTHING RETURNING nonce",
+        [nonce]
+      );
+      if (nonceRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return { ok: false, status: 403, error: "This ad reward has already been claimed." };
+      }
+
+      // Check UTC daily limit, 3-hour batch limit (2 per 3h), & 5s cooldown AFTER acquiring user row lock
+      const countRes = await client.query(
+        `SELECT
+          COUNT(*) FILTER (WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC'))::INT AS cnt_today,
+          COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '3 hours')::INT AS cnt_3h,
+          CEIL(EXTRACT(EPOCH FROM ((MIN(created_at) FILTER (WHERE created_at > NOW() - INTERVAL '3 hours') + INTERVAL '3 hours') - NOW()))) AS batch_reset_secs,
+          EXTRACT(EPOCH FROM (NOW() - MAX(created_at))) AS secs_since_last
+         FROM transactions
+         WHERE user_id = $1 AND type = 'task_reward' AND description = $2`,
+        [userId, taskTitle]
+      );
+      const countToday = Number(countRes.rows[0]?.cnt_today) || 0;
+      const batchCount3h = Number(countRes.rows[0]?.cnt_3h) || 0;
+      const batchResetIn = countRes.rows[0]?.batch_reset_secs ? Math.max(1, Number(countRes.rows[0].batch_reset_secs)) : 0;
+      const secsRaw = countRes.rows[0]?.secs_since_last;
+      const secondsSinceLast = secsRaw !== null && secsRaw !== undefined ? Number(secsRaw) : null;
+
+      if (countToday >= dailyLimit) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          status: 400,
+          error: `Daily limit of ${dailyLimit} reached for this task! Come back tomorrow.`,
+        };
+      }
+      if (batchCount3h >= 2) {
+        await client.query("ROLLBACK");
+        const mins = Math.ceil(batchResetIn / 60);
+        const hrs = Math.floor(mins / 60);
+        const remMins = mins % 60;
+        const waitLabel = hrs > 0 ? `${hrs}h ${remMins}m` : `${remMins}m`;
+        return {
+          ok: false,
+          status: 429,
+          error: `2 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
+        };
+      }
+      if (secondsSinceLast !== null && secondsSinceLast < cooldownSeconds) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          status: 429,
+          error: `Please wait ${cooldownSeconds} seconds between ad completions.`,
+        };
+      }
+
+      const nextCount = countToday + 1;
+      const nextState = nextCount >= dailyLimit ? "done" : "available";
+
+      await client.query(
+        `INSERT INTO user_tasks (user_id, task_id, state, ads_done, progress, updated_at)
+         VALUES ($1, $2, $3, $4, 0, NOW())
+         ON CONFLICT (user_id, task_id)
+         DO UPDATE SET state = $3, ads_done = $4, progress = 0, updated_at = NOW()`,
+        [userId, taskId, nextState, nextCount]
+      );
+
+      if (rewardUsdt > 0) {
+        const txId = `tx_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+        await client.query(
+          "INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES ($1, $2, 'task_reward', $3, $4)",
+          [txId, userId, rewardUsdt, taskTitle]
+        );
+        await client.query(
+          "UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2",
+          [rewardUsdt, userId]
+        );
+      }
+
+      if (rewardPoints > 0) {
+        await client.query(
+          "UPDATE users SET country_points = COALESCE(country_points, 0) + $1 WHERE id = $2",
+          [rewardPoints, userId]
+        );
+        if (countryCode) {
+          await client.query(
+            "UPDATE countries SET points = COALESCE(points, 0) + $1 WHERE code = $2",
+            [rewardPoints, countryCode]
+          );
+        }
+      }
+
+      await client.query("COMMIT");
+      return { ok: true, nextCount };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   },
 
   addPoints: async (userId: number, points: number) => {

@@ -88,7 +88,10 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
       : "Join any country guild to claim this reward";
   } else if (task.mode === "ad" || task.mode === "popup") {
     const dailyLimit = task.max_ads || task.ads_max || 10;
-    subText = `${task.ads_done || 0} / ${dailyLimit} completed today`;
+    subText =
+      task.state === "cooldown" && task.reset_in
+        ? `${task.ads_done || 0} / ${dailyLimit} today • Next 2 unlock in ${fmtReset(task.reset_in)}`
+        : `${task.ads_done || 0} / ${dailyLimit} today (2 ads / 3h)`;
   } else if (task.mode === "social_verify") {
     subText =
       task.state === "pending"

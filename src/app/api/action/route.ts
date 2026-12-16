@@ -186,12 +186,22 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Invalid ad task" }, { status: 400 });
       }
       const dailyLimit = Number(task.max_ads) > 0 ? Number(task.max_ads) : 10;
-      const { countToday, secondsSinceLast } = await supabaseDB.getAdCompletionsToday(targetUserId, task.title);
+      const { countToday, batchCount3h, batchResetIn, secondsSinceLast } = await supabaseDB.getAdCompletionsToday(targetUserId, task.title);
       if (countToday >= dailyLimit) {
         return NextResponse.json({
           ok: false,
           error: `Daily limit of ${dailyLimit} reached for this task! Come back tomorrow.`,
         }, { status: 400 });
+      }
+      if (batchCount3h >= 2) {
+        const mins = Math.ceil(batchResetIn / 60);
+        const hrs = Math.floor(mins / 60);
+        const remMins = mins % 60;
+        const waitLabel = hrs > 0 ? `${hrs}h ${remMins}m` : `${remMins}m`;
+        return NextResponse.json({
+          ok: false,
+          error: `2 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
+        }, { status: 429 });
       }
       if (secondsSinceLast !== null && secondsSinceLast < 5) {
         return NextResponse.json({
@@ -369,39 +379,26 @@ export async function POST(req: Request) {
           }, { status: 403 });
         }
 
-        const isFreshNonce = await supabaseDB.claimAdNonce(tokenCheck.nonce);
-        if (!isFreshNonce) {
-          return NextResponse.json({
-            ok: false,
-            error: "This ad reward has already been claimed.",
-          }, { status: 403 });
-        }
-
         const dailyLimit = Number(task.max_ads) > 0 ? Number(task.max_ads) : 10;
-        const { countToday, secondsSinceLast } = await supabaseDB.getAdCompletionsToday(targetUserId, task.title);
-        if (countToday >= dailyLimit) {
-          return NextResponse.json({
-            ok: false,
-            error: `Daily limit of ${dailyLimit} reached for this task! Come back tomorrow.`,
-          }, { status: 400 });
-        }
-        if (secondsSinceLast !== null && secondsSinceLast < 5) {
-          return NextResponse.json({
-            ok: false,
-            error: "Please wait a few seconds between ad completions.",
-          }, { status: 429 });
-        }
-
         const rewardUsdt = Number(task.reward_usdt) || (task.mode === "popup" ? 0.20 : 0.10);
         const rewardPoints = Number(task.reward_points) || 5;
-        const nextCount = countToday + 1;
 
-        await supabaseDB.updateUserTask(targetUserId, task.id, nextCount >= dailyLimit ? "done" : "available", nextCount, 0);
-        if (rewardUsdt > 0) {
-          await supabaseDB.addTransaction(targetUserId, "task_reward", rewardUsdt, task.title);
-        }
-        if (rewardPoints > 0) {
-          await supabaseDB.addPoints(targetUserId, rewardPoints);
+        const claimRes = await supabaseDB.claimAdRewardAtomic({
+          userId: targetUserId,
+          taskId: task.id,
+          taskTitle: task.title,
+          nonce: tokenCheck.nonce,
+          dailyLimit,
+          cooldownSeconds: 5,
+          rewardUsdt,
+          rewardPoints,
+        });
+
+        if (!claimRes.ok) {
+          return NextResponse.json({
+            ok: false,
+            error: claimRes.error || "Unable to claim ad reward.",
+          }, { status: claimRes.status || 400 });
         }
       } else if (task.mode === "social_verify") {
         const socialUsername = String(data?.socialUsername || "").trim().replace(/^@+/, "");

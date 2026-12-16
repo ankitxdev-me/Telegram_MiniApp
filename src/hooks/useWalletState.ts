@@ -54,6 +54,7 @@ function formatTasksList(rawTasks: any[]): Task[] {
       description: st.description || "",
       max_ads: (st.mode === "ad" || st.mode === "popup") ? (Number(st.max_ads) || 10) : (Number(st.max_ads) || 0),
       ads_done: Number(st.ads_done) || 0,
+      reset_in: Number(st.reset_in) || 0,
       total_links: Number(st.total_links) || 1,
       links_done: Number(st.links_done) || 0,
       links_total: Number(st.total_links || st.links_total) || 1,
@@ -195,6 +196,7 @@ export function useWalletState() {
   const [isAuthenticating, setIsAuthenticating] = useState<boolean>(true);
   const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(false);
   const [isAdPlaying, setIsAdPlaying] = useState<boolean>(false);
+  const adLockRef = useRef(false);
   const [toastMessage, setToastMessage] = useState<{ message: string; type: "ok" | "err" | "" } | null>(null);
   const [confettiState, setConfettiState] = useState<{ active: boolean; x?: number; y?: number }>({ active: false });
 
@@ -913,13 +915,21 @@ export function useWalletState() {
       const rewardPoints = 5; // Exactly 5 points for every task
 
       if (task.mode === "ad" || task.mode === "popup") {
-        if (isAdPlaying) return;
+        if (isAdPlaying || adLockRef.current) {
+          showToast("Please wait for the current ad to finish & reward first.", "");
+          return;
+        }
+        if (task.state === "cooldown" && task.reset_in) {
+          showToast("Batch limit reached! Next ads unlock soon.", "err");
+          return;
+        }
         const dailyLimit = task.max_ads || task.ads_max || 10;
         if (task.state === "done" || (task.ads_done || 0) >= dailyLimit) {
           showToast(`Daily limit of ${dailyLimit} reached! Come back tomorrow.`, "err");
           return;
         }
 
+        adLockRef.current = true;
         setIsAdPlaying(true);
         showToast(task.mode === "popup" ? "Opening sponsor offer (wait 5s)..." : "Opening sponsored video ad...", "");
 
@@ -937,6 +947,7 @@ export function useWalletState() {
           .then((r) => r.json())
           .then((startRes) => {
             if (!startRes.ok || !startRes.adToken) {
+              adLockRef.current = false;
               setIsAdPlaying(false);
               showToast(startRes.error || "Please wait before starting the next ad.", "err");
               return;
@@ -997,15 +1008,18 @@ export function useWalletState() {
                     showToast("Network error rewarding ad.", "err");
                   })
                   .finally(() => {
+                    adLockRef.current = false;
                     setIsAdPlaying(false);
                   });
               })
               .catch(() => {
+                adLockRef.current = false;
                 setIsAdPlaying(false);
                 showToast("Failed to load ad. Please try again.", "err");
               });
           })
           .catch(() => {
+            adLockRef.current = false;
             setIsAdPlaying(false);
             showToast("Network error starting ad.", "err");
           });
