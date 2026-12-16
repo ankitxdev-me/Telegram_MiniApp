@@ -33,6 +33,9 @@ export interface Settings {
   admin_ton_wallet?: string;
   admin_evm_wallet?: string;
   ton_price_usd?: number;
+  startup_notice_enabled?: boolean;
+  startup_notice_title?: string;
+  startup_notice_body?: string;
 }
 
 export interface TaskCategory {

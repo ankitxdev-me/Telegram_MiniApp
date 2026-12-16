@@ -20,6 +20,7 @@ import { WithdrawalsHistoryModal } from "@/components/interactions/WithdrawalsHi
 import { AlertModal } from "@/components/interactions/AlertModal";
 import { MandatoryChannelsModal } from "@/components/interactions/MandatoryChannelsModal";
 import { SocialVerifyModal } from "@/components/interactions/SocialVerifyModal";
+import { StartupNoticeModal } from "@/components/interactions/StartupNoticeModal";
 import { TelegramOnlyGate } from "@/components/interactions/TelegramOnlyGate";
 import { ChristmasGarland } from "@/components/decorations/ChristmasGarland";
 import { FallingSnow } from "@/components/decorations/FallingSnow";
@@ -337,6 +338,11 @@ export default function CountryWalletApp() {
           task={socialVerifyTask}
           onClose={() => setSocialVerifyTask(null)}
           onComplete={submitSocialVerifyReview}
+        />
+
+        <StartupNoticeModal
+          settings={settings}
+          isReady={!isAuthenticating && !isBrowserBlocked}
         />
 
         <MandatoryChannelsModal

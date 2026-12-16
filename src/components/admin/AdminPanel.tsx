@@ -2112,6 +2112,102 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
         {/* ================= TAB: GLOBAL SYSTEM SETTINGS ================= */}
         {activeTab === "settings" && (
           <div className="space-y-4 animate-fadeUp">
+            {/* Startup App Notice / Announcement Card Editor */}
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-[#2B100F] to-[#160B0A] border border-[#FFC247]/50 shadow-lg space-y-3">
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#51201B]">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#FFC247] flex items-center gap-2">
+                    <span>📣</span> Startup App Notice Card
+                  </h3>
+                  <p className="text-[11px] text-[#A6B8AE] mt-0.5">
+                    Shown once when a user opens the Mini App (not repeated on reloads).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextEnabled = systemSettings.startup_notice_enabled === false;
+                    try {
+                      const res = await fetch("/api/admin", {
+                        method: "POST",
+                        headers: getHeaders(),
+                        body: JSON.stringify({
+                          action: "update_settings",
+                          sessionToken: sessionToken || undefined,
+                          startup_notice_enabled: nextEnabled ? 1 : 0,
+                        }),
+                      });
+                      const data = await res.json();
+                      if (!data.ok) throw new Error(data.error);
+                      setSystemSettings(data.settings);
+                      onSettingsUpdated?.(data.settings);
+                      showToast(nextEnabled ? "Startup Notice Enabled!" : "Startup Notice Hidden!");
+                    } catch (err: any) {
+                      showToast(err.message, "error");
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all ${
+                    systemSettings.startup_notice_enabled !== false
+                      ? "bg-[#063B2A] text-[#00D884] border border-[#008F59]"
+                      : "bg-[#421411] text-[#FF4D55] border border-[#71302A]"
+                  }`}
+                >
+                  {systemSettings.startup_notice_enabled !== false ? "Enabled" : "Hidden"}
+                </button>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Notice Title</label>
+                <input
+                  type="text"
+                  value={systemSettings.startup_notice_title ?? "🎉 Big Withdrawal Announcement!"}
+                  onChange={(e) => setSystemSettings({ ...systemSettings, startup_notice_title: e.target.value })}
+                  placeholder="🎉 Big Withdrawal Announcement!"
+                  className="w-full bg-[#140807] border border-[#51201B] rounded-xl px-3 py-2 text-xs text-white font-bold focus:border-[#FFC247] outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] text-[#A6B8AE] font-semibold block mb-1">Notice / Announcement Message</label>
+                <textarea
+                  rows={4}
+                  value={systemSettings.startup_notice_body ?? ""}
+                  onChange={(e) => setSystemSettings({ ...systemSettings, startup_notice_body: e.target.value })}
+                  placeholder="Write your withdrawal announcement or notice here..."
+                  className="w-full bg-[#140807] border border-[#51201B] rounded-xl px-3 py-2 text-xs text-white leading-relaxed focus:border-[#FFC247] outline-none"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await fetch("/api/admin", {
+                      method: "POST",
+                      headers: getHeaders(),
+                      body: JSON.stringify({
+                        action: "update_settings",
+                        sessionToken: sessionToken || undefined,
+                        startup_notice_enabled: systemSettings.startup_notice_enabled === false ? 0 : 1,
+                        startup_notice_title: systemSettings.startup_notice_title || "",
+                        startup_notice_body: systemSettings.startup_notice_body || "",
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!data.ok) throw new Error(data.error);
+                    setSystemSettings(data.settings);
+                    onSettingsUpdated?.(data.settings);
+                    showToast("Startup Notice saved!");
+                  } catch (err: any) {
+                    showToast(err.message, "error");
+                  }
+                }}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#FFC247] to-[#FF9500] text-[#1C0D0C] font-extrabold text-xs shadow active:scale-98"
+              >
+                💾 Save Startup Notice
+              </button>
+            </div>
+
             <div className="p-4 rounded-2xl bg-gradient-to-br from-[#2B100F] to-[#160B0A] border border-[#71302A] shadow-lg">
               <div className="flex items-center justify-between pb-3 border-b border-[#51201B]">
                 <div>

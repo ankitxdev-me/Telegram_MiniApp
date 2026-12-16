@@ -273,6 +273,9 @@ async function initSchema(): Promise<void> {
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS adsgram_task_reward_usdt NUMERIC(10, 2) DEFAULT 0.20;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS adsgram_task_reward_points INT DEFAULT 10;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS referral_reward_points INT DEFAULT 0;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS startup_notice_enabled INT DEFAULT 1;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS startup_notice_title TEXT DEFAULT '🎉 Big Withdrawal Announcement!';
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS startup_notice_body TEXT DEFAULT '🚀 Big Withdrawals are opening soon! Keep completing daily tasks, claiming your streak, and growing your Guild rank so your balance is ready when payouts go live. Keep an eye on our official channel for the exact launch date!';
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_system INT DEFAULT 0;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_active INT DEFAULT 1;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_mandatory INT DEFAULT NULL;
@@ -1251,7 +1254,7 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
-      "SELECT welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, adsgram_task_enabled, adsgram_task_block_id, adsgram_task_reward_usdt, adsgram_task_reward_points FROM system_settings WHERE id = 1"
+      "SELECT welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, startup_notice_enabled, startup_notice_title, startup_notice_body FROM system_settings WHERE id = 1"
     );
     const row = res.rows[0];
     const defaultTonWallet = process.env.NEXT_PUBLIC_ADMIN_TON_WALLET || process.env.ADMIN_TON_WALLET || "";
@@ -1270,6 +1273,9 @@ export const supabaseDB = {
         admin_ton_wallet: defaultTonWallet,
         admin_evm_wallet: defaultEvmWallet,
         ton_price_usd: 5.00,
+        startup_notice_enabled: true,
+        startup_notice_title: "🎉 Big Withdrawal Announcement!",
+        startup_notice_body: "🚀 Big Withdrawals are opening soon! Keep completing daily tasks, claiming your streak, and growing your Guild rank so your balance is ready when payouts go live. Keep an eye on our official channel for the exact launch date!",
       };
     }
     const evmFee = row.withdraw_fee_usdt !== null && row.withdraw_fee_usdt !== undefined ? Number(row.withdraw_fee_usdt) : 0.00;
@@ -1287,6 +1293,9 @@ export const supabaseDB = {
       admin_ton_wallet: row.admin_ton_wallet || defaultTonWallet,
       admin_evm_wallet: row.admin_evm_wallet || defaultEvmWallet,
       ton_price_usd: Number(row.ton_price_usd) || 5.00,
+      startup_notice_enabled: Number(row.startup_notice_enabled) === 0 ? false : true,
+      startup_notice_title: row.startup_notice_title !== null && row.startup_notice_title !== undefined ? String(row.startup_notice_title) : "🎉 Big Withdrawal Announcement!",
+      startup_notice_body: row.startup_notice_body !== null && row.startup_notice_body !== undefined ? String(row.startup_notice_body) : "🚀 Big Withdrawals are opening soon! Keep completing daily tasks, claiming your streak, and growing your Guild rank so your balance is ready when payouts go live. Keep an eye on our official channel for the exact launch date!",
     };
   },
 
@@ -1305,6 +1314,9 @@ export const supabaseDB = {
     admin_ton_wallet?: string;
     admin_evm_wallet?: string;
     ton_price_usd?: number;
+    startup_notice_enabled?: boolean | number;
+    startup_notice_title?: string;
+    startup_notice_body?: string;
   }) => {
     await ensureSchema();
     const pool = getSupabasePool();
@@ -1323,10 +1335,15 @@ export const supabaseDB = {
     const adminTon = settings.admin_ton_wallet !== undefined ? String(settings.admin_ton_wallet).trim() : (current.admin_ton_wallet || "");
     const adminEvm = settings.admin_evm_wallet !== undefined ? String(settings.admin_evm_wallet).trim() : (current.admin_evm_wallet || "");
     const tonPrice = settings.ton_price_usd !== undefined ? Math.max(0.01, Number(settings.ton_price_usd)) : (current.ton_price_usd || 5.00);
+    const noticeEnabled = settings.startup_notice_enabled !== undefined
+      ? (settings.startup_notice_enabled === false || settings.startup_notice_enabled === 0 ? 0 : 1)
+      : (current.startup_notice_enabled !== false ? 1 : 0);
+    const noticeTitle = settings.startup_notice_title !== undefined ? String(settings.startup_notice_title).trim() : (current.startup_notice_title ?? "🎉 Big Withdrawal Announcement!");
+    const noticeBody = settings.startup_notice_body !== undefined ? String(settings.startup_notice_body).trim() : (current.startup_notice_body ?? "");
 
     await pool.query(
-      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, updated_at)
-       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, startup_notice_enabled, startup_notice_title, startup_notice_body, updated_at)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
        ON CONFLICT (id) DO UPDATE SET
          welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
          referral_reward_usdt = EXCLUDED.referral_reward_usdt,
@@ -1340,8 +1357,11 @@ export const supabaseDB = {
          admin_ton_wallet = EXCLUDED.admin_ton_wallet,
          admin_evm_wallet = EXCLUDED.admin_evm_wallet,
          ton_price_usd = EXCLUDED.ton_price_usd,
+         startup_notice_enabled = EXCLUDED.startup_notice_enabled,
+         startup_notice_title = EXCLUDED.startup_notice_title,
+         startup_notice_body = EXCLUDED.startup_notice_body,
          updated_at = NOW()`,
-      [welcome, referral, referralPts, minWd, fee, tonFee, prize, wdEnabled, pausedMsg, adminTon || null, adminEvm || null, tonPrice]
+      [welcome, referral, referralPts, minWd, fee, tonFee, prize, wdEnabled, pausedMsg, adminTon || null, adminEvm || null, tonPrice, noticeEnabled, noticeTitle, noticeBody]
     );
 
     return supabaseDB.getSystemSettings();
