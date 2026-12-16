@@ -869,7 +869,7 @@ export const supabaseDB = {
             SELECT COUNT(*) FROM transactions tx
             WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
               AND tx.created_at > NOW() - INTERVAL '3 hours'
-          ) >= 3 THEN (
+          ) >= 1 THEN (
             SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM ((MIN(tx.created_at) + INTERVAL '3 hours') - NOW()))))::INT
             FROM transactions tx
             WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title

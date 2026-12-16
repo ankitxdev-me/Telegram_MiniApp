@@ -196,10 +196,10 @@ export async function POST(req: Request) {
           error: `3 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
         }, { status: 429 });
       }
-      if (secondsSinceLast !== null && secondsSinceLast < 5) {
+      if (secondsSinceLast !== null && secondsSinceLast < 7) {
         return NextResponse.json({
           ok: false,
-          error: `Please wait ${Math.ceil(5 - secondsSinceLast)}s before starting the next ad.`,
+          error: `Please wait ${Math.ceil(7 - secondsSinceLast)}s before starting the next ad.`,
         }, { status: 429 });
       }
       const adToken = createAdToken(targetUserId, task.id);
@@ -382,7 +382,7 @@ export async function POST(req: Request) {
           taskTitle: task.title,
           nonce: tokenCheck.nonce,
           dailyLimit,
-          cooldownSeconds: 5,
+          cooldownSeconds: 7,
           rewardUsdt,
           rewardPoints,
         });

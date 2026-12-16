@@ -38,6 +38,7 @@ export function fmtDate(iso: string): string {
 }
 
 export function fmtReset(s: number): string {
+  if (s < 60) return `${Math.max(1, Math.ceil(s))}s`;
   const m = Math.max(1, Math.ceil(s / 60));
   const h = Math.floor(m / 60);
   return h > 0 ? `${h}h ${m % 60}m` : `${m}m`;

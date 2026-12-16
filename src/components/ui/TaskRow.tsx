@@ -87,10 +87,16 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
       ? "Country joined! Tap Claim to receive reward"
       : "Join any country guild to claim this reward";
   } else if (task.mode === "ad" || task.mode === "popup") {
-    subText =
-      task.state === "cooldown" && task.reset_in
-        ? `3 / 3 used • Next 3 unlock in ${fmtReset(task.reset_in)}`
-        : `${Math.min(3, task.ads_done || 0)} / 3 available (resets every 3h)`;
+    const doneCount = Math.min(3, task.ads_done || 0);
+    if (visitingCountdown && visitingCountdown > 0) {
+      subText = `Next ad ready in ${visitingCountdown}s...`;
+    } else if (task.state === "cooldown" && task.reset_in) {
+      subText = `3 / 3 watched • Unlocks in ${fmtReset(task.reset_in)}`;
+    } else if (doneCount > 0 && task.reset_in) {
+      subText = `${doneCount} / 3 watched • Resets in ${fmtReset(task.reset_in)}`;
+    } else {
+      subText = `0 / 3 watched • 3h window`;
+    }
   } else if (task.mode === "social_verify") {
     subText =
       task.state === "pending"
@@ -127,18 +133,18 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
       </div>
 
       <div className="flex-1 min-w-0 pr-1">
-        <div className="text-[14.5px] font-extrabold text-[var(--text)] leading-snug">{task.title}</div>
-        <div className="text-[13px] text-[var(--g)] font-extrabold mt-0.5 flex items-center flex-wrap gap-1">
+        <div className="text-[14px] font-extrabold text-[var(--text)] leading-snug">{task.title}</div>
+        <div className="text-[12.5px] text-[var(--g)] font-extrabold mt-0.5 flex items-center whitespace-nowrap gap-1.5 overflow-hidden">
           <span>+{fmtU(task.reward_usdt)} USDT</span>
-          {perText && <i className="not-italic text-[var(--muted)] font-semibold text-[11.5px]">{perText}</i>}
+          {perText && <i className="not-italic text-[var(--muted)] font-semibold text-[11px]">{perText}</i>}
           {task.reward_points && hasCountry && (
-            <i className="not-italic text-[var(--muted)] font-semibold text-[11.5px] ml-1">
+            <i className="not-italic text-[var(--muted)] font-semibold text-[11px]">
               +{task.reward_points} pts
             </i>
           )}
         </div>
         {subText && (
-          <div className="text-[11.5px] text-[var(--muted)] font-semibold mt-1 leading-snug truncate">
+          <div className="text-[11px] text-[var(--muted)] font-semibold mt-1 leading-snug">
             {subText}
           </div>
         )}

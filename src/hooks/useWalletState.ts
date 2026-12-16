@@ -157,6 +157,28 @@ export function useWalletState() {
   const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(false);
   const [isAdPlaying, setIsAdPlaying] = useState<boolean>(false);
   const adLockRef = useRef(false);
+
+  // Tick 3h cooldown timers live every second
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTasks((prev) => {
+        let changed = false;
+        const next = prev.map((t) => {
+          if (t.reset_in && t.reset_in > 0) {
+            changed = true;
+            const rem = t.reset_in - 1;
+            if (rem <= 0 && t.state === "cooldown") {
+              return { ...t, reset_in: 0, ads_done: 0, state: "available" as TaskState };
+            }
+            return { ...t, reset_in: rem };
+          }
+          return t;
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
   const [toastMessage, setToastMessage] = useState<{ message: string; type: "ok" | "err" | "" } | null>(null);
   const [confettiState, setConfettiState] = useState<{ active: boolean; x?: number; y?: number }>({ active: false });
 
@@ -879,6 +901,10 @@ export function useWalletState() {
           showToast("Please wait for the current ad to finish & reward first.", "");
           return;
         }
+        if (visitingTasks[task.id] && visitingTasks[task.id] > 0) {
+          showToast(`Please wait ${visitingTasks[task.id]}s before starting the next ad.`, "");
+          return;
+        }
         if (task.state === "cooldown" && task.reset_in) {
           showToast("3 ads per 3-hour limit reached! Next ads unlock soon.", "err");
           return;
@@ -954,6 +980,26 @@ export function useWalletState() {
 
                       triggerConfetti(x, y);
                       showToast(`+${fmtU(task.reward_usdt)} USDT & +5 pts earned!`, "ok");
+
+                      // Start 7-second cooldown on button if more ads remain in this 3h window
+                      const updatedSelf = liveTasks.find((lt) => lt.id === task.id);
+                      if (updatedSelf && updatedSelf.state !== "cooldown") {
+                        let rem = 7;
+                        setVisitingTasks((prev) => ({ ...prev, [task.id]: rem }));
+                        const cdTimer = setInterval(() => {
+                          rem -= 1;
+                          if (rem > 0) {
+                            setVisitingTasks((prev) => ({ ...prev, [task.id]: rem }));
+                          } else {
+                            clearInterval(cdTimer);
+                            setVisitingTasks((prev) => {
+                              const next = { ...prev };
+                              delete next[task.id];
+                              return next;
+                            });
+                          }
+                        }, 1000);
+                      }
                     } else {
                       showToast(res.error || "Failed to reward ad.", "err");
                     }
