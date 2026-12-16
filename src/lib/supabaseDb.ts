@@ -1105,10 +1105,10 @@ export const supabaseDB = {
       const nextState = nextCount >= 3 ? "cooldown" : "available";
 
       await client.query(
-        `INSERT INTO user_tasks (user_id, task_id, state, ads_done, progress, updated_at)
+        `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)
          VALUES ($1, $2, $3, $4, 0, NOW())
          ON CONFLICT (user_id, task_id)
-         DO UPDATE SET state = $3, ads_done = $4, progress = 0, updated_at = NOW()`,
+         DO UPDATE SET state = $3, ads_done = $4, links_done = 0, updated_at = NOW()`,
         [userId, taskId, nextState, nextCount]
       );
 
