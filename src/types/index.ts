@@ -33,10 +33,6 @@ export interface Settings {
   admin_ton_wallet?: string;
   admin_evm_wallet?: string;
   ton_price_usd?: number;
-  adsgram_task_enabled?: boolean;
-  adsgram_task_block_id?: string;
-  adsgram_task_reward_usdt?: number;
-  adsgram_task_reward_points?: number;
 }
 
 export interface TaskCategory {
@@ -60,7 +56,7 @@ export interface StreakConfig {
   reward_points: number;
 }
 
-export type TaskMode = 'link' | 'join' | 'ad' | 'popup' | 'adsgram' | 'referral' | 'manual' | 'guild' | 'social_verify';
+export type TaskMode = 'link' | 'join' | 'ad' | 'popup' | 'referral' | 'manual' | 'guild' | 'social_verify';
 export type TaskState = 'available' | 'pending' | 'review' | 'cooldown' | 'done';
 
 export interface Task {

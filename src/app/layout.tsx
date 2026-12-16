@@ -25,6 +25,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
+        <meta name="monetag" content="532a418107060ca0fada04a2d4344fda" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
@@ -44,11 +45,6 @@ export default function RootLayout({
             async
           />
         )}
-        {/* Adsgram SDK for Telegram Mini Apps */}
-        <script
-          src="https://sad.adsgram.ai/js/sad.min.js"
-          async
-        />
       </head>
       <body className="antialiased select-none">
         <WalletProvider>{children}</WalletProvider>

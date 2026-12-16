@@ -199,7 +199,6 @@ export default function CountryWalletApp() {
               categories={categories}
               onTaskAction={handleTaskAction}
               onClaimCheckin={claimCheckin}
-              onAdsgramReward={refreshAll}
               showToast={showToast}
               visitingTasks={visitingTasks}
             />

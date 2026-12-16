@@ -129,46 +129,6 @@ async function playMonetagPopup(): Promise<boolean> {
   }
 }
 
-const ADSGRAM_BLOCK_ID = process.env.NEXT_PUBLIC_ADSGRAM_BLOCK_ID || "";
-
-async function playAdsgramAd(): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-
-  // Wait up to 5 seconds for Adsgram SDK to be available
-  if (!(window as any).Adsgram) {
-    await new Promise<void>((resolve) => {
-      const start = Date.now();
-      const interval = setInterval(() => {
-        if ((window as any).Adsgram || Date.now() - start > 5000) {
-          clearInterval(interval);
-          resolve();
-        }
-      }, 150);
-    });
-  }
-
-  const Adsgram = (window as any).Adsgram;
-  if (!Adsgram) {
-    console.warn("Adsgram SDK script not loaded");
-    return false;
-  }
-
-  const blockId = ADSGRAM_BLOCK_ID;
-  if (!blockId) {
-    console.warn("NEXT_PUBLIC_ADSGRAM_BLOCK_ID is empty. Set your Block ID from adsgram.ai in .env");
-    return false;
-  }
-
-  try {
-    const AdController = Adsgram.init({ blockId });
-    const result = await AdController.show();
-    return Boolean(result && result.done !== false);
-  } catch (err) {
-    console.warn("Adsgram ad closed or error:", err);
-    return false;
-  }
-}
-
 export function useWalletState() {
   // Navigation
   const [currentTab, setCurrentTab] = useState<TabId>("home");
@@ -949,9 +909,7 @@ export function useWalletState() {
             }
 
             const adToken = startRes.adToken;
-            const playPromise = task.mode === "popup"
-              ? playMonetagPopup()
-              : (ADSGRAM_BLOCK_ID ? playAdsgramAd() : playMonetagAd());
+            const playPromise = task.mode === "popup" ? playMonetagPopup() : playMonetagAd();
 
             return playPromise
               .then((completed) => {

@@ -322,10 +322,6 @@ export async function POST(req: Request) {
         admin_ton_wallet: body.admin_ton_wallet !== undefined ? String(body.admin_ton_wallet) : undefined,
         admin_evm_wallet: body.admin_evm_wallet !== undefined ? String(body.admin_evm_wallet) : undefined,
         ton_price_usd: body.ton_price_usd !== undefined ? Number(body.ton_price_usd) : undefined,
-        adsgram_task_enabled: body.adsgram_task_enabled !== undefined ? body.adsgram_task_enabled : undefined,
-        adsgram_task_block_id: body.adsgram_task_block_id !== undefined ? String(body.adsgram_task_block_id) : undefined,
-        adsgram_task_reward_usdt: body.adsgram_task_reward_usdt !== undefined ? Number(body.adsgram_task_reward_usdt) : undefined,
-        adsgram_task_reward_points: body.adsgram_task_reward_points !== undefined ? Number(body.adsgram_task_reward_points) : undefined,
       });
       return NextResponse.json({ ok: true, settings: updated, message: "System settings updated successfully" });
     }
