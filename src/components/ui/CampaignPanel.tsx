@@ -9,7 +9,7 @@ interface CampaignPanelProps {
 
 const CAMPAIGN_START_MS = Date.parse("2026-12-17T00:00:00Z");
 const CAMPAIGN_END_MS = Date.parse("2026-12-21T00:00:00Z");
-const CAMPAIGN_TARGET = 660;
+const CAMPAIGN_TARGET = 700;
 
 function formatUtcReset(msLeft: number): string {
   const totalSec = Math.max(0, Math.floor(msLeft / 1000));
