@@ -256,6 +256,7 @@ async function initSchema(): Promise<void> {
       ALTER TABLE guild_messages ADD COLUMN IF NOT EXISTS is_mod INT DEFAULT 0;
       ALTER TABLE guild_messages ADD COLUMN IF NOT EXISTS mod_handled INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_reward_paid INT DEFAULT 0;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS campaign_points INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ton_wallet TEXT DEFAULT NULL;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS evm_wallet TEXT DEFAULT NULL;
@@ -407,6 +408,7 @@ export interface UserRow {
   referral_reward_paid?: number;
   ton_wallet?: string | null;
   evm_wallet?: string | null;
+  campaign_points?: number;
   created_at: string;
   last_active_at: string;
 }
@@ -432,6 +434,7 @@ function mapUserRow(u: any): UserRow {
     referral_reward_paid: Number(u.referral_reward_paid) || 0,
     ton_wallet: u.ton_wallet ?? null,
     evm_wallet: u.evm_wallet ?? null,
+    campaign_points: Number(u.campaign_points) || 0,
     created_at: u.created_at ? new Date(u.created_at).toISOString() : new Date().toISOString(),
     last_active_at: u.last_active_at ? new Date(u.last_active_at).toISOString() : new Date().toISOString(),
   };
@@ -1125,8 +1128,12 @@ export const supabaseDB = {
       }
 
       if (rewardPoints > 0) {
+        const nowMs = Date.now();
+        const campaignActive = nowMs >= Date.parse("2026-12-17T00:00:00Z") && nowMs < Date.parse("2026-12-21T00:00:00Z");
         await client.query(
-          "UPDATE users SET country_points = COALESCE(country_points, 0) + $1 WHERE id = $2",
+          campaignActive
+            ? "UPDATE users SET country_points = COALESCE(country_points, 0) + $1, campaign_points = COALESCE(campaign_points, 0) + $1 WHERE id = $2"
+            : "UPDATE users SET country_points = COALESCE(country_points, 0) + $1 WHERE id = $2",
           [rewardPoints, userId]
         );
         if (countryCode) {
@@ -1152,7 +1159,14 @@ export const supabaseDB = {
     const pool = getSupabasePool();
     const res = await pool.query("SELECT country_code FROM users WHERE id = $1", [userId]);
     if (!res.rows[0]) return;
-    await pool.query("UPDATE users SET country_points = country_points + $1 WHERE id = $2", [points, userId]);
+    const nowMs = Date.now();
+    const campaignActive = nowMs >= Date.parse("2026-12-17T00:00:00Z") && nowMs < Date.parse("2026-12-21T00:00:00Z");
+    await pool.query(
+      campaignActive
+        ? "UPDATE users SET country_points = country_points + $1, campaign_points = COALESCE(campaign_points, 0) + $1 WHERE id = $2"
+        : "UPDATE users SET country_points = country_points + $1 WHERE id = $2",
+      [points, userId]
+    );
     if (res.rows[0].country_code) {
       await pool.query("UPDATE countries SET points = points + $1 WHERE code = $2", [points, res.rows[0].country_code]);
     }

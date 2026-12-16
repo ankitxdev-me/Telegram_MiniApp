@@ -57,6 +57,7 @@ async function formatUserForClient(dbUser: any, countries?: any[]) {
     first_name: dbUser.first_name || "User",
     last_name: dbUser.last_name || "",
     balance_usdt: Number(dbUser.balance_usdt) || 0,
+    campaign_points: Number(dbUser.campaign_points) || 0,
     country: dbUser.country_code
       ? {
         code: dbUser.country_code,

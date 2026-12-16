@@ -10,6 +10,7 @@ export interface User {
   is_admin?: boolean;
   ton_wallet?: string | null;
   evm_wallet?: string | null;
+  campaign_points?: number;
 }
 
 export interface Country {

@@ -118,6 +118,7 @@ export async function POST(req: Request) {
       first_name: dbUser.first_name || "User",
       last_name: dbUser.last_name || "",
       balance_usdt: dbUser.balance_usdt,
+      campaign_points: Number(dbUser.campaign_points) || 0,
       country: dbUser.country_code
         ? {
             code: dbUser.country_code,
@@ -226,6 +227,7 @@ export async function GET(req: Request) {
         first_name: dbUser.first_name || "User",
         last_name: dbUser.last_name || "",
         balance_usdt: dbUser.balance_usdt,
+      campaign_points: Number(dbUser.campaign_points) || 0,
         country: dbUser.country_code
           ? {
               code: dbUser.country_code,

@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Image from "next/image";
 import { Task, TaskCategory, DailyCheckin, User, Settings } from "@/types";
-import { StreakTracker } from "@/components/ui/StreakTracker";
+import { CampaignPanel } from "@/components/ui/CampaignPanel";
 import { TaskRow } from "@/components/ui/TaskRow";
 import { Button } from "@/components/ui/Button";
 import { fmtU } from "@/lib/utils";
@@ -62,8 +62,8 @@ export function TasksSection({
 
   return (
     <div className="px-4 py-1.5 pb-6">
-      {/* 1. Streak Tracker */}
-      <StreakTracker checkin={checkin} />
+      {/* 1. 4-Day Early Withdrawal Campaign Wallet Panel */}
+      <CampaignPanel campaignPoints={user.campaign_points || 0} />
 
       {/* 2. Category Chips */}
       <div className="flex gap-2 overflow-x-auto py-4 scrollbar-none">
