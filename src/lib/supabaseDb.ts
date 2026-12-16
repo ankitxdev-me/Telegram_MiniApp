@@ -1193,10 +1193,16 @@ export const supabaseDB = {
     const totalRewardUsdt = Number((dailyReward + extraStreakBonus).toFixed(2));
     const rewardPoints = config.reward_points || 5;
 
+    const nowMs = Date.now();
+    const campaignActive = nowMs >= Date.parse("2026-12-17T00:00:00Z") && nowMs < Date.parse("2026-12-21T00:00:00Z");
     const updRes = await pool.query(
-      `UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2), streak = $2, completed_days = $3, last_checkin_date = $4, country_points = country_points + $5
-       WHERE id = $6 AND (last_checkin_date IS NULL OR last_checkin_date != $4)
-       RETURNING id`,
+      campaignActive
+        ? `UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2), streak = $2, completed_days = $3, last_checkin_date = $4, country_points = country_points + $5, campaign_points = COALESCE(campaign_points, 0) + $5
+           WHERE id = $6 AND (last_checkin_date IS NULL OR last_checkin_date != $4)
+           RETURNING id`
+        : `UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2), streak = $2, completed_days = $3, last_checkin_date = $4, country_points = country_points + $5
+           WHERE id = $6 AND (last_checkin_date IS NULL OR last_checkin_date != $4)
+           RETURNING id`,
       [totalRewardUsdt, nextStreak, nextDays, todayStr, rewardPoints, userId]
     );
     if (updRes.rows.length === 0) {
