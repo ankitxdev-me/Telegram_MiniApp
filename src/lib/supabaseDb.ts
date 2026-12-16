@@ -797,14 +797,8 @@ export const supabaseDB = {
               WHEN (
                 SELECT COUNT(*) FROM transactions tx
                 WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
-                  AND tx.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
-              ) >= COALESCE(NULLIF(t.max_ads, 0), 10)
-              THEN 'done'
-              WHEN (
-                SELECT COUNT(*) FROM transactions tx
-                WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
                   AND tx.created_at > NOW() - INTERVAL '3 hours'
-              ) >= 2
+              ) >= 3
               THEN 'cooldown'
               ELSE 'available'
             END
@@ -834,14 +828,8 @@ export const supabaseDB = {
               WHEN (
                 SELECT COUNT(*) FROM transactions tx
                 WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
-                  AND tx.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
-              ) >= COALESCE(NULLIF(t.max_ads, 0), 10)
-              THEN 'done'
-              WHEN (
-                SELECT COUNT(*) FROM transactions tx
-                WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
                   AND tx.created_at > NOW() - INTERVAL '3 hours'
-              ) >= 2
+              ) >= 3
               THEN 'cooldown'
               ELSE 'available'
             END
@@ -869,7 +857,7 @@ export const supabaseDB = {
           WHEN t.category != 'special' AND (t.mode = 'ad' OR t.mode = 'popup') THEN (
             SELECT COUNT(*)::INT FROM transactions tx
             WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
-              AND tx.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
+              AND tx.created_at > NOW() - INTERVAL '3 hours'
           )
           ELSE COALESCE(ut.ads_done, 0)
         END) as ads_done,
@@ -878,7 +866,7 @@ export const supabaseDB = {
             SELECT COUNT(*) FROM transactions tx
             WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
               AND tx.created_at > NOW() - INTERVAL '3 hours'
-          ) >= 2 THEN (
+          ) >= 3 THEN (
             SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM ((MIN(tx.created_at) + INTERVAL '3 hours') - NOW()))))::INT
             FROM transactions tx
             WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
@@ -1089,15 +1077,7 @@ export const supabaseDB = {
       const secsRaw = countRes.rows[0]?.secs_since_last;
       const secondsSinceLast = secsRaw !== null && secsRaw !== undefined ? Number(secsRaw) : null;
 
-      if (countToday >= dailyLimit) {
-        await client.query("ROLLBACK");
-        return {
-          ok: false,
-          status: 400,
-          error: `Daily limit of ${dailyLimit} reached for this task! Come back tomorrow.`,
-        };
-      }
-      if (batchCount3h >= 2) {
+      if (batchCount3h >= 3) {
         await client.query("ROLLBACK");
         const mins = Math.ceil(batchResetIn / 60);
         const hrs = Math.floor(mins / 60);
@@ -1106,7 +1086,7 @@ export const supabaseDB = {
         return {
           ok: false,
           status: 429,
-          error: `2 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
+          error: `3 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
         };
       }
       if (secondsSinceLast !== null && secondsSinceLast < cooldownSeconds) {
@@ -1118,8 +1098,8 @@ export const supabaseDB = {
         };
       }
 
-      const nextCount = countToday + 1;
-      const nextState = nextCount >= dailyLimit ? "done" : "available";
+      const nextCount = batchCount3h + 1;
+      const nextState = nextCount >= 3 ? "cooldown" : "available";
 
       await client.query(
         `INSERT INTO user_tasks (user_id, task_id, state, ads_done, progress, updated_at)

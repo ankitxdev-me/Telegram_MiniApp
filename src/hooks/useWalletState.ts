@@ -920,12 +920,7 @@ export function useWalletState() {
           return;
         }
         if (task.state === "cooldown" && task.reset_in) {
-          showToast("Batch limit reached! Next ads unlock soon.", "err");
-          return;
-        }
-        const dailyLimit = task.max_ads || task.ads_max || 10;
-        if (task.state === "done" || (task.ads_done || 0) >= dailyLimit) {
-          showToast(`Daily limit of ${dailyLimit} reached! Come back tomorrow.`, "err");
+          showToast("3 ads per 3-hour limit reached! Next ads unlock soon.", "err");
           return;
         }
 
@@ -961,6 +956,7 @@ export function useWalletState() {
             return playPromise
               .then((completed) => {
                 if (!completed) {
+                  adLockRef.current = false;
                   setIsAdPlaying(false);
                   showToast("Ad/offer was not completed — finish it to earn.", "err");
                   return;

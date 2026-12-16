@@ -185,22 +185,15 @@ export async function POST(req: Request) {
       if (!task || (task.mode !== "ad" && task.mode !== "popup")) {
         return NextResponse.json({ ok: false, error: "Invalid ad task" }, { status: 400 });
       }
-      const dailyLimit = Number(task.max_ads) > 0 ? Number(task.max_ads) : 10;
-      const { countToday, batchCount3h, batchResetIn, secondsSinceLast } = await supabaseDB.getAdCompletionsToday(targetUserId, task.title);
-      if (countToday >= dailyLimit) {
-        return NextResponse.json({
-          ok: false,
-          error: `Daily limit of ${dailyLimit} reached for this task! Come back tomorrow.`,
-        }, { status: 400 });
-      }
-      if (batchCount3h >= 2) {
+      const { batchCount3h, batchResetIn, secondsSinceLast } = await supabaseDB.getAdCompletionsToday(targetUserId, task.title);
+      if (batchCount3h >= 3) {
         const mins = Math.ceil(batchResetIn / 60);
         const hrs = Math.floor(mins / 60);
         const remMins = mins % 60;
         const waitLabel = hrs > 0 ? `${hrs}h ${remMins}m` : `${remMins}m`;
         return NextResponse.json({
           ok: false,
-          error: `2 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
+          error: `3 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
         }, { status: 429 });
       }
       if (secondsSinceLast !== null && secondsSinceLast < 5) {
