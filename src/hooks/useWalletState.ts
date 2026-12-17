@@ -130,49 +130,6 @@ async function playMonetagPopup(): Promise<boolean> {
   }
 }
 
-async function playMonetagInApp(): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-  const getShow = () => MONETAG_ZONE ? (window as any)["show_" + MONETAG_ZONE] : null;
-
-  if (typeof getShow() !== "function") {
-    await new Promise<void>((resolve) => {
-      const start = Date.now();
-      const interval = setInterval(() => {
-        if (typeof getShow() === "function" || Date.now() - start > 5000) {
-          clearInterval(interval);
-          resolve();
-        }
-      }, 150);
-    });
-  }
-
-  const showFn = getShow();
-  if (typeof showFn === "function") {
-    try {
-      await Promise.all([
-        showFn({
-          type: "inApp",
-          inAppSettings: {
-            frequency: 1,
-            capping: 0.01,
-            interval: 0,
-            timeout: 0,
-            everyPage: true,
-          },
-        }),
-        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
-      ]);
-      return true;
-    } catch (err) {
-      console.warn("Monetag inApp ad was closed or error:", err);
-      return false;
-    }
-  } else {
-    console.warn("Monetag SDK not ready or blocked by adblocker");
-    return false;
-  }
-}
-
 export function useWalletState() {
   // Navigation
   const [currentTab, setCurrentTab] = useState<TabId>("home");
@@ -980,10 +937,8 @@ export function useWalletState() {
 
             const adToken = startRes.adToken;
             const playPromise =
-              task.mode === "popup"
+              task.mode === "popup" || task.id === 103
                 ? playMonetagPopup()
-                : task.id === 103
-                ? playMonetagInApp()
                 : playMonetagAd(MONETAG_ZONE);
 
             return playPromise
