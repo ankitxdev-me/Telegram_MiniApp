@@ -804,7 +804,7 @@ export const supabaseDB = {
                 SELECT COUNT(*) FROM transactions tx
                 WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
                   AND tx.created_at > NOW() - INTERVAL '3 hours'
-              ) >= 3
+              ) >= COALESCE(NULLIF(t.max_ads, 0), CASE WHEN t.id = 106 THEN 2 ELSE 3 END)
               THEN 'cooldown'
               ELSE 'available'
             END
@@ -835,7 +835,7 @@ export const supabaseDB = {
                 SELECT COUNT(*) FROM transactions tx
                 WHERE tx.user_id = $1 AND tx.type = 'task_reward' AND tx.description = t.title
                   AND tx.created_at > NOW() - INTERVAL '3 hours'
-              ) >= 3
+              ) >= COALESCE(NULLIF(t.max_ads, 0), CASE WHEN t.id = 106 THEN 2 ELSE 3 END)
               THEN 'cooldown'
               ELSE 'available'
             END
@@ -1083,7 +1083,8 @@ export const supabaseDB = {
       const secsRaw = countRes.rows[0]?.secs_since_last;
       const secondsSinceLast = secsRaw !== null && secsRaw !== undefined ? Number(secsRaw) : null;
 
-      if (batchCount3h >= 3) {
+      const batchLimit = dailyLimit > 0 ? dailyLimit : 3;
+      if (batchCount3h >= batchLimit) {
         await client.query("ROLLBACK");
         const mins = Math.ceil(batchResetIn / 60);
         const hrs = Math.floor(mins / 60);
@@ -1092,7 +1093,7 @@ export const supabaseDB = {
         return {
           ok: false,
           status: 429,
-          error: `3 ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
+          error: `${batchLimit} ads per 3-hour window reached. Next ads unlock in ${waitLabel}.`,
         };
       }
       if (secondsSinceLast !== null && secondsSinceLast < cooldownSeconds) {
@@ -1105,7 +1106,7 @@ export const supabaseDB = {
       }
 
       const nextCount = batchCount3h + 1;
-      const nextState = nextCount >= 3 ? "cooldown" : "available";
+      const nextState = nextCount >= batchLimit ? "cooldown" : "available";
 
       await client.query(
         `INSERT INTO user_tasks (user_id, task_id, state, ads_done, links_done, updated_at)

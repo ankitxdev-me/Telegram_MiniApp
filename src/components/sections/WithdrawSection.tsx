@@ -66,6 +66,14 @@ export function WithdrawSection({
   const [selectedNetwork, setSelectedNetwork] = useState<"ton" | "evm">("ton");
   const [payingFee, setPayingFee] = useState(false);
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [pendingFeeReceipt, setPendingFeeReceipt] = useState<{
+    wallet: string;
+    amount: number;
+    fee: number;
+    feeTxHash: string;
+    feeNetwork: string;
+  } | null>(null);
+  const [submittedNotice, setSubmittedNotice] = useState(false);
   const [livePrices, setLivePrices] = useState<LivePrices>({
     ton: settings.ton_price_usd || 5.0,
     bnb: 600.0,
@@ -88,6 +96,19 @@ export function WithdrawSection({
     disconnectEvm,
     sendEvmNativePayment,
   } = useAppWallet();
+
+  // Restore any unsubmitted paid fee receipt from localStorage so user never pays twice
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("cw_pending_wd_fee");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.feeTxHash && parsed?.wallet) {
+          setPendingFeeReceipt(parsed);
+        }
+      }
+    } catch { }
+  }, []);
 
   // Fetch latest live token prices (TON, BNB, ETH, POL)
   useEffect(() => {
@@ -205,30 +226,47 @@ export function WithdrawSection({
 
     try {
       setPayingFee(true);
+      let txHash = "";
+      let paidWallet = activeWalletAddress;
+
       if (selectedNetwork === "ton") {
         if (!settings.admin_ton_wallet) {
           throw new Error("Admin TON receiving wallet is not configured yet.");
         }
         showToast?.(`Confirm ${formatCrypto(activeFeeInToken)} TON ($${fmtU(activeFeeUsd)}) fee in TON wallet...`, "");
         const payment = await sendTonPayment(settings.admin_ton_wallet, activeFeeInToken);
-        showToast?.("Fee verified! Submitting payout request to Admin...", "");
-        if (onSubmitDirectWithdraw) {
-          await onSubmitDirectWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, "ton");
-        } else {
-          onRequestWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, "ton");
-        }
+        txHash = payment.txHash;
+        paidWallet = payment.address || activeWalletAddress;
       } else {
         if (!settings.admin_evm_wallet) {
           throw new Error("Admin EVM receiving wallet is not configured yet.");
         }
         showToast?.(`Confirm ${formatCrypto(activeFeeInToken)} ${activeSymbol} ($${fmtU(activeFeeUsd)}) in your wallet...`, "");
         const payment = await sendEvmNativePayment(settings.admin_evm_wallet, activeFeeInToken, evmChain);
-        showToast?.("Fee verified! Submitting payout request to Admin...", "");
-        if (onSubmitDirectWithdraw) {
-          await onSubmitDirectWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, evmChain);
-        } else {
-          onRequestWithdraw(activeWalletAddress, balance, activeFeeUsd, payment.txHash, evmChain);
-        }
+        txHash = payment.txHash;
+        paidWallet = payment.address || activeWalletAddress;
+      }
+
+      const receipt = {
+        wallet: paidWallet,
+        amount: balance,
+        fee: activeFeeUsd,
+        feeTxHash: txHash,
+        feeNetwork: feeNetworkLabel,
+      };
+      try {
+        localStorage.setItem("cw_pending_wd_fee", JSON.stringify(receipt));
+      } catch { }
+      setPendingFeeReceipt(receipt);
+
+      showToast?.("Fee received! Submitting your withdrawal...", "ok");
+      if (onSubmitDirectWithdraw) {
+        await onSubmitDirectWithdraw(paidWallet, balance, activeFeeUsd, txHash, feeNetworkLabel);
+        try { localStorage.removeItem("cw_pending_wd_fee"); } catch { }
+        setPendingFeeReceipt(null);
+        setSubmittedNotice(true);
+      } else {
+        onRequestWithdraw(paidWallet, balance, activeFeeUsd, txHash, feeNetworkLabel);
       }
     } catch (err: any) {
       showToast?.(err?.message || "Fee payment cancelled or failed", "err");
@@ -426,6 +464,53 @@ export function WithdrawSection({
         </div>
 
         {/* Main Withdraw Action Button */}
+        {pendingFeeReceipt && onSubmitDirectWithdraw && (
+          <div className="mb-2.5 p-3.5 rounded-[16px] bg-[#063B2A]/60 border border-[#00D884] space-y-2">
+            <div className="text-xs font-extrabold text-[#00D884]">
+              ✅ Fee Received! Ready to Submit Withdrawal
+            </div>
+            <div className="text-[11px] text-[#E8DEDC]">
+              Your verification fee was received. Tap below to submit your withdrawal request now.
+            </div>
+            <Button
+              type="button"
+              onClick={async () => {
+                try {
+                  setPayingFee(true);
+                  await onSubmitDirectWithdraw(
+                    pendingFeeReceipt.wallet,
+                    pendingFeeReceipt.amount,
+                    pendingFeeReceipt.fee,
+                    pendingFeeReceipt.feeTxHash,
+                    pendingFeeReceipt.feeNetwork
+                  );
+                  try { localStorage.removeItem("cw_pending_wd_fee"); } catch { }
+                  setPendingFeeReceipt(null);
+                  setSubmittedNotice(true);
+                } catch (err: any) {
+                  showToast?.(err?.message || "Failed to submit withdrawal", "err");
+                } finally {
+                  setPayingFee(false);
+                }
+              }}
+              className="w-full"
+            >
+              Submit Withdrawal Now
+            </Button>
+          </div>
+        )}
+
+        {submittedNotice && (
+          <div className="mb-2.5 p-3.5 rounded-[16px] bg-[#063B2A]/50 border border-[#00D884]/70 space-y-1">
+            <div className="text-xs font-extrabold text-[#00D884]">
+              ✅ Fee Received &amp; Withdrawal Submitted!
+            </div>
+            <div className="text-[11.5px] text-[#E8DEDC] leading-relaxed">
+              Your fee was received for a successful transaction and your withdrawal is submitted. Due to heavy withdrawals, your withdrawal process may take <b>4 to 5 working days</b>. Please wait patiently.
+            </div>
+          </div>
+        )}
+
         <Button
           id="w-btn"
           type="submit"

@@ -184,6 +184,11 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       projectId: WC_PROJECT_ID,
       chains: [BSC_CHAIN_ID_NUM],
       optionalChains: [1, BSC_CHAIN_ID_NUM, 137],
+      rpcMap: {
+        1: "https://cloudflare-eth.com",
+        56: "https://bsc-dataseed.binance.org",
+        137: "https://polygon-rpc.com",
+      },
       showQrModal: true,
       metadata: {
         name: "Christmas Wallet",
@@ -273,12 +278,63 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       }
 
       const targetChain = EVM_CHAIN_CONFIG[chainKey];
-      try {
-        await provider.request({
-          method: "wallet_switchEthereumChain",
-          params: [{ chainId: targetChain.idHex }],
-        });
-      } catch { }
+      // Verify active chain matches the selected fee network so ETH is never sent at BNB's price
+      const getChainHex = async () => {
+        try {
+          const cid = await provider.request({ method: "eth_chainId" });
+          return cid ? `0x${Number(cid).toString(16)}`.toLowerCase() : "";
+        } catch {
+          return "";
+        }
+      };
+
+      let currentHex = await getChainHex();
+      if (currentHex !== targetChain.idHex.toLowerCase()) {
+        try {
+          await provider.request({
+            method: "wallet_switchEthereumChain",
+            params: [{ chainId: targetChain.idHex }],
+          });
+        } catch (switchErr: any) {
+          if (switchErr?.code === 4902 && chainKey === "bsc") {
+            try {
+              await provider.request({
+                method: "wallet_addEthereumChain",
+                params: [
+                  {
+                    chainId: "0x38",
+                    chainName: "BNB Smart Chain",
+                    nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+                    rpcUrls: ["https://bsc-dataseed.binance.org"],
+                    blockExplorerUrls: ["https://bscscan.com"],
+                  },
+                ],
+              });
+            } catch { }
+          } else if (switchErr?.code === 4902 && chainKey === "polygon") {
+            try {
+              await provider.request({
+                method: "wallet_addEthereumChain",
+                params: [
+                  {
+                    chainId: "0x89",
+                    chainName: "Polygon Mainnet",
+                    nativeCurrency: { name: "POL", symbol: "POL", decimals: 18 },
+                    rpcUrls: ["https://polygon-rpc.com"],
+                    blockExplorerUrls: ["https://polygonscan.com"],
+                  },
+                ],
+              });
+            } catch { }
+          }
+        }
+        currentHex = await getChainHex();
+        if (currentHex && currentHex !== targetChain.idHex.toLowerCase()) {
+          throw new Error(
+            `Wrong network in wallet! Please switch your wallet to ${targetChain.name} (${targetChain.symbol}) and try again.`
+          );
+        }
+      }
 
       // Convert native coin amount (18 decimals) cleanly to wei hex
       const scaledUnits = BigInt(Math.max(1, Math.round(amountCoin * 1e8)));

@@ -85,15 +85,16 @@ export function TaskRow({ task, onAction, mini = false, hasCountry = true, visit
   } else if (task.mode === "guild" || task.id === 104) {
     subText = hasCountry ? "Joined! Tap Claim for reward" : "Join a country guild to claim";
   } else if (task.mode === "ad" || task.mode === "popup") {
-    const doneCount = Math.min(3, task.ads_done || 0);
+    const limit = task.max_ads && task.max_ads > 0 ? task.max_ads : (task.id === 106 ? 2 : 3);
+    const doneCount = Math.min(limit, task.ads_done || 0);
     if (visitingCountdown && visitingCountdown > 0) {
       subText = `Wait ${visitingCountdown}s for next ad`;
     } else if (task.state === "cooldown" && task.reset_in) {
-      subText = `3/3 • Unlocks in ${fmtReset(task.reset_in)}`;
+      subText = `${limit}/${limit} • Unlocks in ${fmtReset(task.reset_in)}`;
     } else if (doneCount > 0 && task.reset_in) {
-      subText = `${doneCount}/3 • Reset: ${fmtReset(task.reset_in)}`;
+      subText = `${doneCount}/${limit} • Reset: ${fmtReset(task.reset_in)}`;
     } else {
-      subText = `0/3 • 3h window`;
+      subText = `0/${limit} • 3h window`;
     }
   } else if (task.mode === "social_verify") {
     subText =

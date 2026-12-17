@@ -38,6 +38,7 @@ import { copyText, fmtU } from "@/lib/utils";
 // v8 supports Christmas Wallet branding
 const STORAGE_KEY = "christmas_wallet_persistent_state_v8";
 const MONETAG_ZONE = process.env.NEXT_PUBLIC_MONETAG_ZONE || "";
+const MONETAG_INAPP_ZONE = process.env.NEXT_PUBLIC_MONETAG_INAPP_ZONE || "12319638";
 
 function formatTasksList(rawTasks: any[]): Task[] {
   if (!Array.isArray(rawTasks)) return [];
@@ -63,9 +64,9 @@ function formatTasksList(rawTasks: any[]): Task[] {
   });
 }
 
-async function playMonetagAd(): Promise<boolean> {
+async function playMonetagAd(zoneId: string = MONETAG_ZONE): Promise<boolean> {
   if (typeof window === "undefined") return false;
-  const getShow = () => MONETAG_ZONE ? (window as any)["show_" + MONETAG_ZONE] : null;
+  const getShow = () => zoneId ? (window as any)["show_" + zoneId] : null;
 
   // Wait up to 5 seconds for Monetag SDK to initialize
   if (typeof getShow() !== "function") {
@@ -90,7 +91,7 @@ async function playMonetagAd(): Promise<boolean> {
       return false;
     }
   } else {
-    console.warn("Monetag SDK not ready or blocked by adblocker:", { MONETAG_ZONE, showFn });
+    console.warn("Monetag SDK not ready or blocked by adblocker:", { zoneId, showFn });
     return false; // Do NOT reward if ad did not show!
   }
 }
@@ -935,7 +936,12 @@ export function useWalletState() {
             }
 
             const adToken = startRes.adToken;
-            const playPromise = task.mode === "popup" ? playMonetagPopup() : playMonetagAd();
+            const playPromise =
+              task.mode === "popup"
+                ? playMonetagPopup()
+                : task.id === 103
+                ? playMonetagAd(MONETAG_INAPP_ZONE)
+                : playMonetagAd(MONETAG_ZONE);
 
             return playPromise
               .then((completed) => {
@@ -1532,8 +1538,8 @@ export function useWalletState() {
       setAlertModal({
         isOpen: true,
         icon: "✅",
-        title: "Fee Paid & Withdrawal Submitted",
-        message: `Your $${fmtU(fee)} verification fee was confirmed and your ${fmtU(receiveAmt)} USDT withdrawal request has been submitted to Admin!`,
+        title: "Fee Received & Withdrawal Submitted",
+        message: `Your $${fmtU(fee)} fee was received for a successful transaction and your ${fmtU(receiveAmt)} USDT withdrawal is submitted! Due to heavy withdrawals, your withdrawal process may take 4 to 5 working days. Please wait patiently.`,
       });
     },
     [user, withdrawals, transactions, sessionToken, savePersistentData, triggerConfetti]
