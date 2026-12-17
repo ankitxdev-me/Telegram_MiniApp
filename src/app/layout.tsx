@@ -45,13 +45,6 @@ export default function RootLayout({
             async
           />
         )}
-        {/* Monetag In-App Interstitial SDK (Zone 12319638) */}
-        <script
-          src="https://libtl.com/sdk.js"
-          data-zone={process.env.NEXT_PUBLIC_MONETAG_INAPP_ZONE || "12319638"}
-          data-sdk={`show_${process.env.NEXT_PUBLIC_MONETAG_INAPP_ZONE || "12319638"}`}
-          async
-        />
       </head>
       <body className="antialiased select-none">
         <WalletProvider>{children}</WalletProvider>

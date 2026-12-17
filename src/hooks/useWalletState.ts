@@ -937,10 +937,8 @@ export function useWalletState() {
 
             const adToken = startRes.adToken;
             const playPromise =
-              task.mode === "popup"
+              task.mode === "popup" || task.id === 103
                 ? playMonetagPopup()
-                : task.id === 103
-                ? playMonetagAd(MONETAG_INAPP_ZONE)
                 : playMonetagAd(MONETAG_ZONE);
 
             return playPromise
