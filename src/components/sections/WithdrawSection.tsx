@@ -424,7 +424,7 @@ export function WithdrawSection({
         )}
 
         {/* Verification Fee Notice */}
-        {activeFeeUsd > 0 && (
+        {withdrawalsEnabled && activeFeeUsd > 0 && (
           <div className="card-base p-3.5 mt-3.5 rounded-[16px] border border-[#51201B]">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[12.5px] font-black text-[var(--text)]">Wallet Verification Fee</span>
@@ -444,14 +444,16 @@ export function WithdrawSection({
             <span>Minimum</span>
             <b className="text-[var(--text)] font-extrabold">{fmtU(minWithdraw)} USDT</b>
           </div>
-          <div className="flex justify-between items-center py-1">
-            <span>Verification Fee</span>
-            <b className="text-[var(--text)] font-extrabold">
-              {activeFeeUsd > 0
-                ? `$${fmtU(activeFeeUsd)} (${formatCrypto(activeFeeInToken)} ${activeSymbol})`
-                : "0.00 USDT"}
-            </b>
-          </div>
+          {withdrawalsEnabled && (
+            <div className="flex justify-between items-center py-1">
+              <span>Verification Fee</span>
+              <b className="text-[var(--text)] font-extrabold">
+                {activeFeeUsd > 0
+                  ? `$${fmtU(activeFeeUsd)} (${formatCrypto(activeFeeInToken)} ${activeSymbol})`
+                  : "0.00 USDT"}
+              </b>
+            </div>
+          )}
           <div className="flex justify-between items-center pt-2.5 mt-1.5 border-t border-dashed border-[var(--line)]">
             <span>You Receive</span>
             <b className="text-[var(--g)] font-extrabold">{fmtU(receiveAmount)} USDT</b>
