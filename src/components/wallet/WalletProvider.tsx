@@ -68,6 +68,76 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   const [hasInjectedEvm, setHasInjectedEvm] = useState(false);
   const wcProviderRef = useRef<any>(null);
 
+  const wcInitPromiseRef = useRef<Promise<any> | null>(null);
+
+  const clearStaleWcStorage = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && (k.startsWith("wc@2:") || k.startsWith("walletconnect") || k.includes("W3M"))) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch { }
+  }, []);
+
+  const attachWcListeners = useCallback((provider: any) => {
+    if (!provider || provider.__cwListenersAttached) return;
+    provider.__cwListenersAttached = true;
+    provider.on("accountsChanged", (accs: string[]) => {
+      setEvmAddress(accs?.[0] || null);
+    });
+    provider.on("chainChanged", (cid: string | number) => {
+      setEvmChain(chainHexToKey(cid));
+    });
+    const handleDisconnect = () => {
+      wcProviderRef.current = null;
+      setEvmAddress(null);
+    };
+    provider.on("disconnect", handleDisconnect);
+    provider.on("session_delete", handleDisconnect);
+  }, []);
+
+  const getOrInitWcProvider = useCallback(async () => {
+    if (wcProviderRef.current) return wcProviderRef.current;
+    if (wcInitPromiseRef.current) return wcInitPromiseRef.current;
+    if (!WC_PROJECT_ID) return null;
+
+    wcInitPromiseRef.current = (async () => {
+      const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
+      const provider = await EthereumProvider.init({
+        projectId: WC_PROJECT_ID,
+        chains: [BSC_CHAIN_ID_NUM],
+        optionalChains: [1, BSC_CHAIN_ID_NUM, 137],
+        rpcMap: {
+          1: "https://ethereum-rpc.publicnode.com",
+          56: "https://bsc-rpc.publicnode.com",
+          137: "https://polygon-bor-rpc.publicnode.com",
+        },
+        showQrModal: true,
+        qrModalOptions: { themeMode: "dark" },
+        metadata: {
+          name: "Christmas Wallet",
+          description: "Christmas Wallet Rewards & NFTs",
+          url: typeof window !== "undefined" ? window.location.origin : "https://christmas-wallet.onrender.com",
+          icons: [typeof window !== "undefined" ? `${window.location.origin}/assets/gift_box_3d.webp` : ""],
+        },
+      });
+      attachWcListeners(provider);
+      wcProviderRef.current = provider;
+      return provider;
+    })();
+
+    try {
+      return await wcInitPromiseRef.current;
+    } finally {
+      wcInitPromiseRef.current = null;
+    }
+  }, [attachWcListeners]);
+
   useEffect(() => {
     const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
     setHasInjectedEvm(!!eth);
@@ -97,7 +167,19 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         eth.removeListener?.("chainChanged", handleChainChanged);
       };
     }
-  }, []);
+
+    // Restore existing WalletConnect session on mount (important on iOS when WebView reloads)
+    if (WC_PROJECT_ID) {
+      getOrInitWcProvider()
+        .then((provider) => {
+          if (provider && provider.session && provider.accounts?.length > 0) {
+            setEvmAddress(provider.accounts[0]);
+            setEvmChain(chainHexToKey(provider.chainId));
+          }
+        })
+        .catch(() => { });
+    }
+  }, [getOrInitWcProvider]);
 
   const connectTon = useCallback(async () => {
     await tonConnectUI.openModal();
@@ -151,7 +233,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   );
 
   const getActiveEvmProvider = useCallback(() => {
-    if (wcProviderRef.current && wcProviderRef.current.connected) {
+    if (wcProviderRef.current && wcProviderRef.current.connected && wcProviderRef.current.session) {
       return wcProviderRef.current;
     }
     if (typeof window !== "undefined" && (window as any).ethereum) {
@@ -179,42 +261,46 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       );
     }
 
-    const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
-    const provider = await EthereumProvider.init({
-      projectId: WC_PROJECT_ID,
-      chains: [BSC_CHAIN_ID_NUM],
-      optionalChains: [1, BSC_CHAIN_ID_NUM, 137],
-      rpcMap: {
-        1: "https://ethereum-rpc.publicnode.com",
-        56: "https://bsc-rpc.publicnode.com",
-        137: "https://polygon-bor-rpc.publicnode.com",
-      },
-      showQrModal: true,
-      metadata: {
-        name: "Christmas Wallet",
-        description: "Christmas Wallet Rewards & NFTs",
-        url: typeof window !== "undefined" ? window.location.origin : "https://christmas-wallet.onrender.com",
-        icons: [typeof window !== "undefined" ? `${window.location.origin}/assets/usdt_coin.png` : ""],
-      },
-    });
-    await provider.connect();
+    let provider = await getOrInitWcProvider();
+    if (!provider) {
+      throw new Error("Could not initialize WalletConnect.");
+    }
+
+    // If a live session already exists, reuse it instead of opening a duplicate pairing
+    if (provider.session && provider.connected && provider.accounts?.length > 0) {
+      const existingAddr = provider.accounts[0];
+      setEvmAddress(existingAddr);
+      setEvmChain(chainHexToKey(provider.chainId));
+      return existingAddr;
+    }
+
+    // Clean any broken/half-open iOS session before starting a fresh QR/deep-link connection
+    if (provider.session && !provider.connected) {
+      try { await provider.disconnect(); } catch { }
+      wcProviderRef.current = null;
+      clearStaleWcStorage();
+      provider = await getOrInitWcProvider();
+    }
+
+    try {
+      await provider.connect();
+    } catch (connErr) {
+      // Retry once with a clean WalletConnect storage if iOS threw a stale pairing error
+      wcProviderRef.current = null;
+      clearStaleWcStorage();
+      const freshProvider = await getOrInitWcProvider();
+      if (!freshProvider) throw connErr;
+      await freshProvider.connect();
+      provider = freshProvider;
+    }
+
     wcProviderRef.current = provider;
     const accounts: string[] = provider.accounts || [];
     const addr = accounts[0] || null;
     setEvmAddress(addr);
     setEvmChain(chainHexToKey(provider.chainId));
-    provider.on("accountsChanged", (accs: string[]) => {
-      setEvmAddress(accs?.[0] || null);
-    });
-    provider.on("chainChanged", (cid: string | number) => {
-      setEvmChain(chainHexToKey(cid));
-    });
-    provider.on("disconnect", () => {
-      wcProviderRef.current = null;
-      setEvmAddress(null);
-    });
     return addr;
-  }, []);
+  }, [getOrInitWcProvider, clearStaleWcStorage]);
 
   const disconnectEvm = useCallback(async () => {
     if (wcProviderRef.current) {
@@ -223,8 +309,9 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       } catch { }
       wcProviderRef.current = null;
     }
+    clearStaleWcStorage();
     setEvmAddress(null);
-  }, []);
+  }, [clearStaleWcStorage]);
 
   const sendEvmUsdtPayment = useCallback(
     async (toAddress: string, amountUsd: number) => {
@@ -343,6 +430,31 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
 
       const activeFrom = (Array.isArray(provider.accounts) && provider.accounts[0] ? provider.accounts[0] : from).trim();
 
+      // Pre-check native balance (value + 21,000 gas) so low-balance wallets show a clear message instead of "Internal error"
+      try {
+        const [balHex, gasPriceHex] = await Promise.all([
+          provider.request({ method: "eth_getBalance", params: [activeFrom, "latest"] }),
+          provider.request({ method: "eth_gasPrice", params: [] }).catch(() => "0x3b9aca00"),
+        ]);
+        if (balHex && typeof balHex === "string") {
+          const balWei = BigInt(balHex);
+          const gasPriceWei = gasPriceHex && typeof gasPriceHex === "string" ? BigInt(gasPriceHex) : BigInt("1000000000");
+          const estGasWei = BigInt(21000) * gasPriceWei;
+          const totalNeededWei = weiBigInt + estGasWei;
+          if (balWei < totalNeededWei) {
+            const haveNum = Number(balWei) / 1e18;
+            const needNum = Number(totalNeededWei) / 1e18;
+            throw new Error(
+              `Insufficient ${targetChain.symbol} for fee + gas (have ${haveNum.toFixed(6)} ${targetChain.symbol}, need ~${needNum.toFixed(6)} ${targetChain.symbol} incl. gas).`
+            );
+          }
+        }
+      } catch (balErr: any) {
+        if (balErr?.message?.startsWith("Insufficient ")) {
+          throw balErr;
+        }
+      }
+
       try {
         const txHash: string = await provider.request({
           method: "eth_sendTransaction",
@@ -351,6 +463,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
               from: activeFrom,
               to: toAddress.trim(),
               value: valueHex,
+              data: "0x",
               gas: "0x5208",
             },
           ],
@@ -359,9 +472,10 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         return { txHash, address: activeFrom };
       } catch (txErr: any) {
         const msg = String(txErr?.message || "");
+        const code = txErr?.code !== undefined ? ` (code ${txErr.code})` : "";
         if (msg.toLowerCase().includes("internal error") || txErr?.code === -32603) {
           throw new Error(
-            `Wallet returned an internal error on ${targetChain.name}. Please ensure your wallet is switched to ${targetChain.name} with enough ${targetChain.symbol} for gas, or disconnect & reconnect your wallet.`
+            `Wallet rejected on ${targetChain.name}${code}: ${msg || "Internal error"}. Ensure your wallet has enough ${targetChain.symbol} for fee + gas, or try Wallet (TON).`
           );
         }
         throw txErr;
