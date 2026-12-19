@@ -175,7 +175,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
 
     if (!WC_PROJECT_ID) {
       throw new Error(
-        "WalletConnect Project ID (NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID) is not configured yet. Please use Telegram Wallet or Tonkeeper."
+        "WalletConnect Project ID (NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID) is not configured yet. Please use Walt (Telegram Wallet)."
       );
     }
 
@@ -185,9 +185,9 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       chains: [BSC_CHAIN_ID_NUM],
       optionalChains: [1, BSC_CHAIN_ID_NUM, 137],
       rpcMap: {
-        1: "https://cloudflare-eth.com",
-        56: "https://bsc-dataseed.binance.org",
-        137: "https://polygon-rpc.com",
+        1: "https://ethereum-rpc.publicnode.com",
+        56: "https://bsc-rpc.publicnode.com",
+        137: "https://polygon-bor-rpc.publicnode.com",
       },
       showQrModal: true,
       metadata: {
@@ -320,7 +320,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
                     chainId: "0x89",
                     chainName: "Polygon Mainnet",
                     nativeCurrency: { name: "POL", symbol: "POL", decimals: 18 },
-                    rpcUrls: ["https://polygon-rpc.com"],
+                    rpcUrls: ["https://polygon-bor-rpc.publicnode.com"],
                     blockExplorerUrls: ["https://polygonscan.com"],
                   },
                 ],
@@ -341,18 +341,28 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       const weiBigInt = scaledUnits * BigInt("10000000000");
       const valueHex = `0x${weiBigInt.toString(16)}`;
 
-      const txHash: string = await provider.request({
-        method: "eth_sendTransaction",
-        params: [
-          {
-            from,
-            to: toAddress.trim(),
-            value: valueHex,
-          },
-        ],
-      });
+      try {
+        const txHash: string = await provider.request({
+          method: "eth_sendTransaction",
+          params: [
+            {
+              from,
+              to: toAddress.trim(),
+              value: valueHex,
+            },
+          ],
+        });
 
-      return { txHash, address: from };
+        return { txHash, address: from };
+      } catch (txErr: any) {
+        const msg = String(txErr?.message || "");
+        if (msg.toLowerCase().includes("internal error") || txErr?.code === -32603) {
+          throw new Error(
+            `Wallet returned an internal error on ${targetChain.name}. Please ensure your wallet is switched to ${targetChain.name} with enough ${targetChain.symbol} for gas, or disconnect & reconnect your wallet.`
+          );
+        }
+        throw txErr;
+      }
     },
     [evmAddress, connectEvm, getActiveEvmProvider]
   );
