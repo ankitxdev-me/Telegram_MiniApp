@@ -116,8 +116,9 @@ export function WithdrawSection({
       .then((r) => r.json())
       .then((res) => {
         if (active && res.ok && res.prices) {
+          const manualTon = settings.ton_price_usd && settings.ton_price_usd !== 5.0 ? settings.ton_price_usd : 0;
           setLivePrices({
-            ton: Number(res.prices.ton) || settings.ton_price_usd || 5.0,
+            ton: manualTon || Number(res.prices.ton) || settings.ton_price_usd || 5.0,
             bnb: Number(res.prices.bnb) || 600.0,
             eth: Number(res.prices.eth) || 3200.0,
             pol: Number(res.prices.pol) || 0.45,
@@ -154,8 +155,7 @@ export function WithdrawSection({
 
   const balance = user.balance_usdt;
   const minWithdraw = settings.min_withdraw;
-  const isAdmin = Boolean(user.is_admin);
-  const withdrawalsEnabled = settings.withdrawals_enabled !== false || isAdmin;
+  const withdrawalsEnabled = settings.withdrawals_enabled !== false;
 
   // Separate USD fee for TON vs EVM (BNB / ETH / Polygon)
   const evmFeeUsd = settings.withdraw_fee || 0;
@@ -278,12 +278,6 @@ export function WithdrawSection({
   return (
     <div className="px-4 py-1 pb-6">
       {/* Admin Paused Banner (Dynamic from Supabase system_settings) */}
-      {settings.withdrawals_enabled === false && isAdmin && (
-        <div className="mb-3 rounded-[14px] bg-emerald-500/12 border border-emerald-500/35 px-3.5 py-2.5 text-[11.5px] text-emerald-300 font-bold text-center">
-          🛡️ Admin Test Mode: Withdrawals are paused for regular users, enabled for your Admin ID.
-        </div>
-      )}
-
       {!withdrawalsEnabled && (
         <div className="mt-2 mb-3 p-3.5 rounded-[16px] bg-[var(--card2)] border border-amber-500/45 flex items-center gap-3 animate-fadeUp">
           <span className="text-[22px]">⏸️</span>
