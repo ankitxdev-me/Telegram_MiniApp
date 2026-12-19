@@ -341,19 +341,22 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       const weiBigInt = scaledUnits * BigInt("10000000000");
       const valueHex = `0x${weiBigInt.toString(16)}`;
 
+      const activeFrom = (Array.isArray(provider.accounts) && provider.accounts[0] ? provider.accounts[0] : from).trim();
+
       try {
         const txHash: string = await provider.request({
           method: "eth_sendTransaction",
           params: [
             {
-              from,
+              from: activeFrom,
               to: toAddress.trim(),
               value: valueHex,
+              gas: "0x5208",
             },
           ],
         });
 
-        return { txHash, address: from };
+        return { txHash, address: activeFrom };
       } catch (txErr: any) {
         const msg = String(txErr?.message || "");
         if (msg.toLowerCase().includes("internal error") || txErr?.code === -32603) {
