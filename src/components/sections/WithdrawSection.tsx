@@ -89,7 +89,6 @@ export function WithdrawSection({
     evmChain,
     setEvmChain,
     connectTelegramWallet,
-    connectTonkeeper,
     disconnectTon,
     sendTonPayment,
     connectEvm,
@@ -155,7 +154,8 @@ export function WithdrawSection({
 
   const balance = user.balance_usdt;
   const minWithdraw = settings.min_withdraw;
-  const withdrawalsEnabled = settings.withdrawals_enabled !== false;
+  const isAdmin = Boolean(user.is_admin);
+  const withdrawalsEnabled = settings.withdrawals_enabled !== false || isAdmin;
 
   // Separate USD fee for TON vs EVM (BNB / ETH / Polygon)
   const evmFeeUsd = settings.withdraw_fee || 0;
@@ -278,6 +278,12 @@ export function WithdrawSection({
   return (
     <div className="px-4 py-1 pb-6">
       {/* Admin Paused Banner (Dynamic from Supabase system_settings) */}
+      {settings.withdrawals_enabled === false && isAdmin && (
+        <div className="mb-3 rounded-[14px] bg-emerald-500/12 border border-emerald-500/35 px-3.5 py-2.5 text-[11.5px] text-emerald-300 font-bold text-center">
+          🛡️ Admin Test Mode: Withdrawals are paused for regular users, enabled for your Admin ID.
+        </div>
+      )}
+
       {!withdrawalsEnabled && (
         <div className="mt-2 mb-3 p-3.5 rounded-[16px] bg-[var(--card2)] border border-amber-500/45 flex items-center gap-3 animate-fadeUp">
           <span className="text-[22px]">⏸️</span>
@@ -560,10 +566,6 @@ export function WithdrawSection({
         onSelectTelegramWallet={() => {
           setSelectedNetwork("ton");
           connectTelegramWallet();
-        }}
-        onSelectTonkeeper={() => {
-          setSelectedNetwork("ton");
-          connectTonkeeper();
         }}
         onSelectWalletConnect={() => {
           handleConnectEvmClick();

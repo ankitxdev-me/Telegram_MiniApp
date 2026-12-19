@@ -59,7 +59,6 @@ export function NFTSection({
     evmAddress,
     evmConnected,
     connectTelegramWallet,
-    connectTonkeeper,
     disconnectTon,
     sendTonPayment,
     connectEvm,
@@ -500,10 +499,6 @@ export function NFTSection({
         onSelectTelegramWallet={() => {
           setPayMethod("ton");
           connectTelegramWallet();
-        }}
-        onSelectTonkeeper={() => {
-          setPayMethod("ton");
-          connectTonkeeper();
         }}
         onSelectWalletConnect={() => {
           handleConnectEvmClick();

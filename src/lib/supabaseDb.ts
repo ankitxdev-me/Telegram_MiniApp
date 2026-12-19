@@ -1745,8 +1745,9 @@ export const supabaseDB = {
     const user = await supabaseDB.getUserById(userId);
     if (!user) throw new Error("User not found");
     const sysSettings = await supabaseDB.getSystemSettings();
+    const isAdmin = await isAdminTelegramId(user.telegram_id);
 
-    if (!sysSettings.withdrawals_enabled) {
+    if (!sysSettings.withdrawals_enabled && !isAdmin) {
       throw new Error(sysSettings.withdraw_paused_message || "Withdrawals are currently paused.");
     }
 
