@@ -74,6 +74,7 @@ export function WithdrawSection({
     feeNetwork: string;
   } | null>(null);
   const [submittedNotice, setSubmittedNotice] = useState(false);
+  const [submittedAmount, setSubmittedAmount] = useState<number | null>(null);
   const [livePrices, setLivePrices] = useState<LivePrices>({
     ton: settings.ton_price_usd || 5.0,
     bnb: 600.0,
@@ -202,6 +203,8 @@ export function WithdrawSection({
   let errorMsg = "";
   if (!withdrawalsEnabled) {
     errorMsg = settings.withdraw_paused_message || "";
+  } else if (submittedNotice) {
+    errorMsg = "";
   } else if (balance <= 0) {
     errorMsg = "No balance to withdraw";
   } else if (balance < minWithdraw) {
@@ -277,6 +280,7 @@ export function WithdrawSection({
         await onSubmitDirectWithdraw(paidWallet, balance, activeFeeUsd, txHash, feeNetworkLabel);
         try { localStorage.removeItem("cw_pending_wd_fee"); } catch { }
         setPendingFeeReceipt(null);
+        setSubmittedAmount(balance);
         setSubmittedNotice(true);
       } else {
         onRequestWithdraw(paidWallet, balance, activeFeeUsd, txHash, feeNetworkLabel);
@@ -474,8 +478,10 @@ export function WithdrawSection({
             </div>
           )}
           <div className="flex justify-between items-center pt-2.5 mt-1.5 border-t border-dashed border-[var(--line)]">
-            <span>You Receive</span>
-            <b className="text-[var(--g)] font-extrabold">{fmtU(receiveAmount)} USDT</b>
+            <span>{submittedNotice && submittedAmount ? "Submitted Amount" : "You Receive"}</span>
+            <b className="text-[var(--g)] font-extrabold">
+              {fmtU(submittedNotice && submittedAmount ? submittedAmount : receiveAmount)} USDT
+            </b>
           </div>
         </div>
 
@@ -506,6 +512,7 @@ export function WithdrawSection({
                     pendingFeeReceipt.feeNetwork
                   );
                   try { localStorage.removeItem("cw_pending_wd_fee"); } catch { }
+                  setSubmittedAmount(pendingFeeReceipt.amount);
                   setPendingFeeReceipt(null);
                   setSubmittedNotice(true);
                 } catch (err: any) {
@@ -527,7 +534,7 @@ export function WithdrawSection({
               ✅ Fee Received &amp; Withdrawal Submitted!
             </div>
             <div className="text-[11.5px] text-[#E8DEDC] leading-relaxed">
-              Your fee was received for a successful transaction and your withdrawal is submitted. Due to heavy withdrawals, your withdrawal process may take <b>4 to 5 working days</b>. Please wait patiently.
+              Your fee was received for a successful transaction and your withdrawal{submittedAmount ? ` of ${fmtU(submittedAmount)} USDT` : ""} is submitted. Due to heavy withdrawals, your withdrawal process may take <b>4 to 5 working days</b>. Please wait patiently.
             </div>
           </div>
         )}
