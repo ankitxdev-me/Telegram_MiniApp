@@ -264,6 +264,7 @@ async function initSchema(): Promise<void> {
       ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_tx_hash TEXT DEFAULT NULL;
       ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS fee_network TEXT DEFAULT NULL;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS withdrawals_enabled INT DEFAULT 1;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS campaign_withdrawals_enabled INT DEFAULT 0;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_ton_wallet TEXT DEFAULT NULL;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS admin_evm_wallet TEXT DEFAULT NULL;
       ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS ton_price_usd NUMERIC(10, 4) DEFAULT 5.00;
@@ -1275,7 +1276,7 @@ export const supabaseDB = {
     await ensureSchema();
     const pool = getSupabasePool();
     const res = await pool.query(
-      "SELECT welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, startup_notice_enabled, startup_notice_title, startup_notice_body FROM system_settings WHERE id = 1"
+      "SELECT welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, campaign_withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, startup_notice_enabled, startup_notice_title, startup_notice_body FROM system_settings WHERE id = 1"
     );
     const row = res.rows[0];
     const defaultTonWallet = process.env.NEXT_PUBLIC_ADMIN_TON_WALLET || process.env.ADMIN_TON_WALLET || "";
@@ -1290,6 +1291,7 @@ export const supabaseDB = {
         ton_withdraw_fee: 0.50,
         prize_pool_usdt: 50000.00,
         withdrawals_enabled: true,
+        campaign_withdrawals_enabled: false,
         withdraw_paused_message: "Withdrawals start from 20th December.",
         admin_ton_wallet: defaultTonWallet,
         admin_evm_wallet: defaultEvmWallet,
@@ -1310,6 +1312,7 @@ export const supabaseDB = {
       ton_withdraw_fee: tonFee,
       prize_pool_usdt: Number(row.prize_pool_usdt) || 50000.00,
       withdrawals_enabled: Number(row.withdrawals_enabled) === 0 ? false : true,
+      campaign_withdrawals_enabled: Number(row.campaign_withdrawals_enabled) === 1,
       withdraw_paused_message: row.withdraw_paused_message !== null && row.withdraw_paused_message !== undefined ? String(row.withdraw_paused_message) : "",
       admin_ton_wallet: row.admin_ton_wallet || defaultTonWallet,
       admin_evm_wallet: row.admin_evm_wallet || defaultEvmWallet,
@@ -1331,6 +1334,7 @@ export const supabaseDB = {
     ton_withdraw_fee?: number;
     prize_pool_usdt?: number;
     withdrawals_enabled?: boolean | number;
+    campaign_withdrawals_enabled?: boolean | number;
     withdraw_paused_message?: string;
     admin_ton_wallet?: string;
     admin_evm_wallet?: string;
@@ -1352,6 +1356,9 @@ export const supabaseDB = {
     const wdEnabled = settings.withdrawals_enabled !== undefined
       ? (settings.withdrawals_enabled === false || settings.withdrawals_enabled === 0 ? 0 : 1)
       : (current.withdrawals_enabled ? 1 : 0);
+    const campWdEnabled = settings.campaign_withdrawals_enabled !== undefined
+      ? (settings.campaign_withdrawals_enabled === true || settings.campaign_withdrawals_enabled === 1 ? 1 : 0)
+      : (current.campaign_withdrawals_enabled ? 1 : 0);
     const pausedMsg = settings.withdraw_paused_message !== undefined ? String(settings.withdraw_paused_message).trim() : (current.withdraw_paused_message ?? "");
     const adminTon = settings.admin_ton_wallet !== undefined ? String(settings.admin_ton_wallet).trim() : (current.admin_ton_wallet || "");
     const adminEvm = settings.admin_evm_wallet !== undefined ? String(settings.admin_evm_wallet).trim() : (current.admin_evm_wallet || "");
@@ -1363,8 +1370,8 @@ export const supabaseDB = {
     const noticeBody = settings.startup_notice_body !== undefined ? String(settings.startup_notice_body).trim() : (current.startup_notice_body ?? "");
 
     await pool.query(
-      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, startup_notice_enabled, startup_notice_title, startup_notice_body, updated_at)
-       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
+      `INSERT INTO system_settings (id, welcome_bonus_usdt, referral_reward_usdt, referral_reward_points, min_withdraw_usdt, withdraw_fee_usdt, ton_withdraw_fee_usdt, prize_pool_usdt, withdrawals_enabled, campaign_withdrawals_enabled, withdraw_paused_message, admin_ton_wallet, admin_evm_wallet, ton_price_usd, startup_notice_enabled, startup_notice_title, startup_notice_body, updated_at)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
        ON CONFLICT (id) DO UPDATE SET
          welcome_bonus_usdt = EXCLUDED.welcome_bonus_usdt,
          referral_reward_usdt = EXCLUDED.referral_reward_usdt,
@@ -1374,6 +1381,7 @@ export const supabaseDB = {
          ton_withdraw_fee_usdt = EXCLUDED.ton_withdraw_fee_usdt,
          prize_pool_usdt = EXCLUDED.prize_pool_usdt,
          withdrawals_enabled = EXCLUDED.withdrawals_enabled,
+         campaign_withdrawals_enabled = EXCLUDED.campaign_withdrawals_enabled,
          withdraw_paused_message = EXCLUDED.withdraw_paused_message,
          admin_ton_wallet = EXCLUDED.admin_ton_wallet,
          admin_evm_wallet = EXCLUDED.admin_evm_wallet,
@@ -1382,7 +1390,7 @@ export const supabaseDB = {
          startup_notice_title = EXCLUDED.startup_notice_title,
          startup_notice_body = EXCLUDED.startup_notice_body,
          updated_at = NOW()`,
-      [welcome, referral, referralPts, minWd, fee, tonFee, prize, wdEnabled, pausedMsg, adminTon || null, adminEvm || null, tonPrice, noticeEnabled, noticeTitle, noticeBody]
+      [welcome, referral, referralPts, minWd, fee, tonFee, prize, wdEnabled, campWdEnabled, pausedMsg, adminTon || null, adminEvm || null, tonPrice, noticeEnabled, noticeTitle, noticeBody]
     );
 
     return supabaseDB.getSystemSettings();
@@ -1745,8 +1753,12 @@ export const supabaseDB = {
     const user = await supabaseDB.getUserById(userId);
     if (!user) throw new Error("User not found");
     const sysSettings = await supabaseDB.getSystemSettings();
+    const isAdmin = await isAdminTelegramId(user.telegram_id);
+    const hasCampaignAccess =
+      Boolean(sysSettings.campaign_withdrawals_enabled) &&
+      (isAdmin || (Number(user.campaign_points) || 0) >= 100);
 
-    if (!sysSettings.withdrawals_enabled) {
+    if (!sysSettings.withdrawals_enabled && !hasCampaignAccess) {
       throw new Error(sysSettings.withdraw_paused_message || "Withdrawals are currently paused.");
     }
 

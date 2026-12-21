@@ -81,6 +81,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     ton_withdraw_fee: 0.50,
     prize_pool_usdt: 50000.00,
     withdrawals_enabled: true,
+    campaign_withdrawals_enabled: false,
     withdraw_paused_message: "",
     admin_ton_wallet: "",
     admin_evm_wallet: "",
@@ -699,6 +700,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           ton_withdraw_fee: Number(systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee),
           prize_pool_usdt: Number(systemSettings.prize_pool_usdt),
           withdrawals_enabled: systemSettings.withdrawals_enabled !== false,
+          campaign_withdrawals_enabled: Boolean(systemSettings.campaign_withdrawals_enabled),
           withdraw_paused_message: systemSettings.withdraw_paused_message ?? "",
           admin_ton_wallet: systemSettings.admin_ton_wallet || "",
           admin_evm_wallet: systemSettings.admin_evm_wallet || "",
@@ -2345,37 +2347,37 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                       <label className="text-xs font-bold text-white flex items-center gap-1.5">
                         <span>💎</span> TON Withdrawal Fee
                       </label>
-                      <span className="text-[11px] font-bold text-[#5AC8FA]">${Number(systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee ?? 0).toFixed(2)} USD</span>
+                      <span className="text-[11px] font-bold text-[#5AC8FA]">{Number(systemSettings.ton_withdraw_fee ?? 2).toFixed(2)} TON</span>
                     </div>
                     <p className="text-[10px] text-[#A6B8AE] mb-2">
-                      USD fee auto-converted to live TON price for TON Wallet withdrawals.
+                      Fixed TON amount charged directly for TON Wallet (Walt) withdrawals.
                     </p>
                     <div className="relative">
                       <input
                         type="number"
                         step="0.01"
                         min="0"
-                        value={systemSettings.ton_withdraw_fee ?? systemSettings.withdraw_fee ?? 0}
+                        value={systemSettings.ton_withdraw_fee ?? 2}
                         onChange={(e) => setSystemSettings({ ...systemSettings, ton_withdraw_fee: parseFloat(e.target.value) || 0 })}
                         required
                         className="w-full bg-[#140807] border border-[#51201B] rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-[#00D884] outline-none"
                       />
-                      <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">USD</span>
+                      <span className="absolute right-3 top-2 text-xs font-bold text-[#A6B8AE]">TON</span>
                     </div>
                   </div>
 
-                  {/* Withdrawals ON / OFF Control */}
+                  {/* Withdrawals ON / OFF Control (All Users) */}
                   <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17]">
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <span>🚦</span> Withdrawals Status
+                        <span>🚦</span> Withdrawals Status (Allow All)
                       </label>
                       <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
                         systemSettings.withdrawals_enabled !== false
                           ? "bg-[#063B2A] text-[#00D884]"
                           : "bg-red-500/20 text-red-400"
                       }`}>
-                        {systemSettings.withdrawals_enabled !== false ? "STARTED (ON)" : "PAUSED (OFF)"}
+                        {systemSettings.withdrawals_enabled !== false ? "ALLOW ALL (ON)" : "PAUSED (OFF)"}
                       </span>
                     </div>
                     <p className="text-[10px] text-[#A6B8AE] mb-2">
@@ -2391,7 +2393,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                             : "bg-[#140807] text-[#A6B8AE] border-[#51201B]"
                         }`}
                       >
-                        ▶ Start (ON)
+                        ▶ Allow All (ON)
                       </button>
                       <button
                         type="button"
@@ -2402,7 +2404,50 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                             : "bg-[#140807] text-[#A6B8AE] border-[#51201B]"
                         }`}
                       >
-                        ⏸ Pause (OFF)
+                        ⏸ Close All (OFF)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Campaign Withdrawals ON / OFF Control (100+ Points & Admin) */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17]">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>🏆</span> Campaign Withdrawals (100+ Pts)
+                      </label>
+                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                        systemSettings.campaign_withdrawals_enabled
+                          ? "bg-[#063B2A] text-[#00D884]"
+                          : "bg-red-500/20 text-red-400"
+                      }`}>
+                        {systemSettings.campaign_withdrawals_enabled ? "OPEN (ON)" : "CLOSED (OFF)"}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#A6B8AE] mb-2">
+                      Closed by default. Turn ON to unlock Withdraw only for Admin &amp; users with 100+ campaign points.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSystemSettings({ ...systemSettings, campaign_withdrawals_enabled: true })}
+                        className={`py-2 rounded-lg text-xs font-extrabold border ${
+                          systemSettings.campaign_withdrawals_enabled
+                            ? "bg-[#00D884] text-[#041A11] border-[#00D884]"
+                            : "bg-[#140807] text-[#A6B8AE] border-[#51201B]"
+                        }`}
+                      >
+                        ▶ Open Campaign (ON)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSystemSettings({ ...systemSettings, campaign_withdrawals_enabled: false })}
+                        className={`py-2 rounded-lg text-xs font-extrabold border ${
+                          !systemSettings.campaign_withdrawals_enabled
+                            ? "bg-[#FF4D55] text-white border-[#FF4D55]"
+                            : "bg-[#140807] text-[#A6B8AE] border-[#51201B]"
+                        }`}
+                      >
+                        ⏸ Close (OFF)
                       </button>
                     </div>
                   </div>

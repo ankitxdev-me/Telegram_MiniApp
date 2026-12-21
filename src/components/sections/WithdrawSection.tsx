@@ -155,14 +155,16 @@ export function WithdrawSection({
 
   const balance = user.balance_usdt;
   const minWithdraw = settings.min_withdraw;
-  const withdrawalsEnabled = settings.withdrawals_enabled !== false;
+  const isAdmin = Boolean(user.is_admin);
+  const campaignPoints = Number(user.campaign_points || 0);
+  const hasEarlyAccess =
+    Boolean(settings.campaign_withdrawals_enabled) &&
+    (isAdmin || campaignPoints >= 100);
+  const withdrawalsEnabled = settings.withdrawals_enabled !== false || hasEarlyAccess;
 
-  // Separate USD fee for TON vs EVM (BNB / ETH / Polygon)
+  // Fixed TON fee (in TON) vs USD fee for EVM (BNB / ETH / Polygon)
   const evmFeeUsd = settings.withdraw_fee || 0;
-  const tonFeeUsd = settings.ton_withdraw_fee !== undefined ? settings.ton_withdraw_fee : evmFeeUsd;
-  const activeFeeUsd = selectedNetwork === "ton" ? tonFeeUsd : evmFeeUsd;
-
-  // Dynamic live token conversion
+  const fixedTonFee = settings.ton_withdraw_fee !== undefined ? Number(settings.ton_withdraw_fee) : 2;
   const activeSymbol =
     selectedNetwork === "ton"
       ? "TON"
@@ -178,9 +180,20 @@ export function WithdrawSection({
       : livePrices.bnb;
 
   const activeFeeInToken =
-    activeFeeUsd > 0 && activeTokenPriceUsd > 0
-      ? Number((activeFeeUsd / activeTokenPriceUsd).toFixed(6))
+    selectedNetwork === "ton"
+      ? fixedTonFee > 0
+        ? Number(fixedTonFee.toFixed(6))
+        : 0
+      : evmFeeUsd > 0 && activeTokenPriceUsd > 0
+      ? Number((evmFeeUsd / activeTokenPriceUsd).toFixed(6))
       : 0;
+
+  const activeFeeUsd =
+    selectedNetwork === "ton"
+      ? fixedTonFee > 0
+        ? Number((fixedTonFee * activeTokenPriceUsd).toFixed(2))
+        : 0
+      : evmFeeUsd;
 
   const receiveAmount = activeFeeUsd > 0 ? balance : Math.max(0, balance - activeFeeUsd);
   const activeWalletAddress = selectedNetwork === "ton" ? tonAddress : evmAddress;
@@ -429,11 +442,15 @@ export function WithdrawSection({
             <div className="flex items-center justify-between mb-1">
               <span className="text-[12.5px] font-black text-[var(--text)]">Wallet Verification Fee</span>
               <span className="text-[12.5px] font-black text-[var(--g)]">
-                ${fmtU(activeFeeUsd)} ≈ {formatCrypto(activeFeeInToken)} {activeSymbol}
+                {selectedNetwork === "ton"
+                  ? `${formatCrypto(activeFeeInToken)} TON`
+                  : `$${fmtU(activeFeeUsd)} ≈ ${formatCrypto(activeFeeInToken)} ${activeSymbol}`}
               </span>
             </div>
             <div className="text-[11px] text-[var(--muted)] font-medium leading-relaxed">
-              Live rate: 1 {activeSymbol} = ${activeTokenPriceUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })} USD. Fee is sent via your connected wallet before your payout is submitted to Admin.
+              {selectedNetwork === "ton"
+                ? "Fixed TON network fee sent via your connected Walt (TON) wallet before your payout is submitted."
+                : `Live rate: 1 ${activeSymbol} = $${activeTokenPriceUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })} USD. Fee is sent via your connected wallet before your payout is submitted to Admin.`}
             </div>
           </div>
         )}
@@ -448,8 +465,10 @@ export function WithdrawSection({
             <div className="flex justify-between items-center py-1">
               <span>Verification Fee</span>
               <b className="text-[var(--text)] font-extrabold">
-                {activeFeeUsd > 0
-                  ? `$${fmtU(activeFeeUsd)} (${formatCrypto(activeFeeInToken)} ${activeSymbol})`
+                {activeFeeInToken > 0
+                  ? selectedNetwork === "ton"
+                    ? `${formatCrypto(activeFeeInToken)} TON`
+                    : `$${fmtU(activeFeeUsd)} (${formatCrypto(activeFeeInToken)} ${activeSymbol})`
                   : "0.00 USDT"}
               </b>
             </div>
@@ -525,8 +544,10 @@ export function WithdrawSection({
             ? "Connect Wallet to Withdraw"
             : payingFee
             ? "Confirming Fee in Wallet..."
-            : activeFeeUsd > 0 && balance >= minWithdraw
-            ? `Pay ${formatCrypto(activeFeeInToken)} ${activeSymbol} ($${fmtU(activeFeeUsd)}) & Withdraw`
+            : activeFeeInToken > 0 && balance >= minWithdraw
+            ? selectedNetwork === "ton"
+              ? `Pay ${formatCrypto(activeFeeInToken)} TON & Withdraw`
+              : `Pay ${formatCrypto(activeFeeInToken)} ${activeSymbol} ($${fmtU(activeFeeUsd)}) & Withdraw`
             : balance > 0
             ? `Withdraw ${fmtU(balance)} USDT`
             : "Withdraw"}

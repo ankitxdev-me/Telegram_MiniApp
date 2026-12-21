@@ -30,6 +30,7 @@ export interface Settings {
   welcome_bonus_usdt?: number;
   prize_pool_usdt?: number;
   withdrawals_enabled?: boolean;
+  campaign_withdrawals_enabled?: boolean;
   withdraw_paused_message?: string;
   admin_ton_wallet?: string;
   admin_evm_wallet?: string;
