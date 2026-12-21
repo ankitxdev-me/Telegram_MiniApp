@@ -95,6 +95,7 @@ export function WithdrawSection({
     connectEvm,
     disconnectEvm,
     sendEvmNativePayment,
+    wcUri,
   } = useAppWallet();
 
   // Restore any unsubmitted paid fee receipt from localStorage so user never pays twice
@@ -341,15 +342,65 @@ export function WithdrawSection({
         </div>
 
         {!activeWalletAddress ? (
-          <Button
-            type="button"
-            variant="dark"
-            onClick={() => setIsWalletModalOpen(true)}
-            className="w-full py-3.5 px-4 border border-[#71302A] hover:border-[var(--g)] flex items-center justify-center gap-2.5"
-          >
-            <span className="text-[17px]">🔗</span>
-            <span>Connect Your Wallet</span>
-          </Button>
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="dark"
+              onClick={() => setIsWalletModalOpen(true)}
+              className="w-full py-3.5 px-4 border border-[#71302A] hover:border-[var(--g)] flex items-center justify-center gap-2.5"
+            >
+              <span className="text-[17px]">🔗</span>
+              <span>Connect Your Wallet</span>
+            </Button>
+
+            {wcUri && (
+              <div className="p-3 rounded-[14px] bg-[#1A0D0C] border border-[#51201B] space-y-2">
+                <div className="text-[11px] font-bold text-[var(--muted)] text-center leading-relaxed">
+                  Tap below if Trust Wallet / MetaMask didn&apos;t open. Make sure the wallet app is installed (or use <b>Walt TON</b>).
+                  <br />
+                  <span className="text-[10px] text-[#A6B8AE]">
+                    Tip: Tap <b>Copy Link</b> → open Trust Wallet → Settings → WalletConnect → Paste.
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `https://link.trustwallet.com/wc?uri=${encodeURIComponent(wcUri)}`;
+                      const tg = (window as any)?.Telegram?.WebApp;
+                      if (tg?.openLink) tg.openLink(url);
+                      else window.open(url, "_blank");
+                    }}
+                    className="py-2 px-2 rounded-[10px] bg-[#0500FF]/20 border border-[#3375BB]/60 text-[11px] font-extrabold text-[#70B5FF]"
+                  >
+                    Trust Wallet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `https://metamask.app.link/wc?uri=${encodeURIComponent(wcUri)}`;
+                      const tg = (window as any)?.Telegram?.WebApp;
+                      if (tg?.openLink) tg.openLink(url);
+                      else window.open(url, "_blank");
+                    }}
+                    className="py-2 px-2 rounded-[10px] bg-amber-500/15 border border-amber-500/40 text-[11px] font-extrabold text-amber-300"
+                  >
+                    MetaMask
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(wcUri).catch(() => {});
+                      showToast?.("WalletConnect link copied! Paste in wallet.", "ok");
+                    }}
+                    className="py-2 px-2 rounded-[10px] bg-[var(--card3)] border border-[#71302A] text-[11px] font-extrabold text-[var(--text)]"
+                  >
+                    Copy Link
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         ) : (
           <div className="card-base p-3.5 rounded-[16px] border border-[rgba(0,216,132,0.45)] space-y-2.5">
             <div className="flex items-center justify-between gap-2">

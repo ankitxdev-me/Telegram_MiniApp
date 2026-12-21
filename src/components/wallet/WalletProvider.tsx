@@ -36,6 +36,7 @@ interface WalletContextValue {
   ) => Promise<{ txHash: string; address: string }>;
   hasInjectedEvm: boolean;
   hasWalletConnect: boolean;
+  wcUri: string | null;
 }
 
 const WalletContext = createContext<WalletContextValue | null>(null);
@@ -66,11 +67,12 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
   const [evmAddress, setEvmAddress] = useState<string | null>(null);
   const [evmChain, setEvmChain] = useState<EvmChainKey>("bsc");
   const [hasInjectedEvm, setHasInjectedEvm] = useState(false);
+  const [wcUri, setWcUri] = useState<string | null>(null);
   const wcProviderRef = useRef<any>(null);
 
   const wcInitPromiseRef = useRef<Promise<any> | null>(null);
 
-  const clearStaleWcStorage = useCallback(() => {
+  const clearStaleWcStorage = useCallback(async () => {
     if (typeof window === "undefined") return;
     try {
       const keysToRemove: string[] = [];
@@ -82,13 +84,28 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       }
       keysToRemove.forEach((k) => window.localStorage.removeItem(k));
     } catch { }
+    try {
+      if (window.indexedDB?.deleteDatabase) {
+        await new Promise<void>((resolve) => {
+          const req = window.indexedDB.deleteDatabase("WALLET_CONNECT_V2_INDEXED_DB");
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+          setTimeout(resolve, 600);
+        });
+      }
+    } catch { }
   }, []);
 
   const attachWcListeners = useCallback((provider: any) => {
     if (!provider || provider.__cwListenersAttached) return;
     provider.__cwListenersAttached = true;
+    provider.on("display_uri", (uri: string) => {
+      setWcUri(uri || null);
+    });
     provider.on("accountsChanged", (accs: string[]) => {
       setEvmAddress(accs?.[0] || null);
+      if (accs?.[0]) setWcUri(null);
     });
     provider.on("chainChanged", (cid: string | number) => {
       setEvmChain(chainHexToKey(cid));
@@ -96,6 +113,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     const handleDisconnect = () => {
       wcProviderRef.current = null;
       setEvmAddress(null);
+      setWcUri(null);
     };
     provider.on("disconnect", handleDisconnect);
     provider.on("session_delete", handleDisconnect);
@@ -106,7 +124,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     if (wcInitPromiseRef.current) return wcInitPromiseRef.current;
     if (!WC_PROJECT_ID) return null;
 
-    wcInitPromiseRef.current = (async () => {
+    const initOnce = async () => {
       const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
       const provider = await EthereumProvider.init({
         projectId: WC_PROJECT_ID,
@@ -129,6 +147,17 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       attachWcListeners(provider);
       wcProviderRef.current = provider;
       return provider;
+    };
+
+    wcInitPromiseRef.current = (async () => {
+      try {
+        return await initOnce();
+      } catch (err: any) {
+        // Recover from iOS WebKit IDBDatabase ("The database connection is closing")
+        wcProviderRef.current = null;
+        await clearStaleWcStorage();
+        return await initOnce();
+      }
     })();
 
     try {
@@ -136,7 +165,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
     } finally {
       wcInitPromiseRef.current = null;
     }
-  }, [attachWcListeners]);
+  }, [attachWcListeners, clearStaleWcStorage]);
 
   useEffect(() => {
     const eth = typeof window !== "undefined" ? (window as any).ethereum : null;
@@ -274,26 +303,27 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       return existingAddr;
     }
 
-    // Clean any broken/half-open iOS session before starting a fresh QR/deep-link connection
+    // Clean any broken/half-open session (or closed IDBDatabase) before starting a fresh QR/deep-link connection
     if (provider.session && !provider.connected) {
       try { await provider.disconnect(); } catch { }
       wcProviderRef.current = null;
-      clearStaleWcStorage();
+      await clearStaleWcStorage();
       provider = await getOrInitWcProvider();
     }
 
     try {
       await provider.connect();
     } catch (connErr) {
-      // Retry once with a clean WalletConnect storage if iOS threw a stale pairing error
+      // Retry once with a clean WalletConnect storage & IndexedDB if iOS WebView threw IDBDatabase/pairing error
       wcProviderRef.current = null;
-      clearStaleWcStorage();
+      await clearStaleWcStorage();
       const freshProvider = await getOrInitWcProvider();
       if (!freshProvider) throw connErr;
       await freshProvider.connect();
       provider = freshProvider;
     }
 
+    setWcUri(null);
     wcProviderRef.current = provider;
     const accounts: string[] = provider.accounts || [];
     const addr = accounts[0] || null;
@@ -309,7 +339,8 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
       } catch { }
       wcProviderRef.current = null;
     }
-    clearStaleWcStorage();
+    await clearStaleWcStorage();
+    setWcUri(null);
     setEvmAddress(null);
   }, [clearStaleWcStorage]);
 
@@ -504,6 +535,7 @@ function InnerWalletProvider({ children }: { children: React.ReactNode }) {
         sendEvmNativePayment,
         hasInjectedEvm,
         hasWalletConnect: Boolean(WC_PROJECT_ID),
+        wcUri,
       }}
     >
       {children}
