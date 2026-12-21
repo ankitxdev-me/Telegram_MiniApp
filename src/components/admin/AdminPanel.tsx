@@ -82,12 +82,14 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
     prize_pool_usdt: 50000.00,
     withdrawals_enabled: true,
     campaign_withdrawals_enabled: false,
+    withdraw_window_ends_at: null as number | null,
     withdraw_paused_message: "",
     admin_ton_wallet: "",
     admin_evm_wallet: "",
     ton_price_usd: 5.00,
   });
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [slotHoursInput, setSlotHoursInput] = useState<string>("10");
 
   // NFTs Management State
   const [nftsList, setNftsList] = useState<any[]>([]);
@@ -701,6 +703,7 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
           prize_pool_usdt: Number(systemSettings.prize_pool_usdt),
           withdrawals_enabled: systemSettings.withdrawals_enabled !== false,
           campaign_withdrawals_enabled: Boolean(systemSettings.campaign_withdrawals_enabled),
+          withdraw_window_ends_at: systemSettings.withdraw_window_ends_at ?? null,
           withdraw_paused_message: systemSettings.withdraw_paused_message ?? "",
           admin_ton_wallet: systemSettings.admin_ton_wallet || "",
           admin_evm_wallet: systemSettings.admin_evm_wallet || "",
@@ -2448,6 +2451,81 @@ export function AdminPanel({ user, sessionToken, onClose, onSettingsUpdated }: A
                         }`}
                       >
                         ⏸ Close (OFF)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Timed Withdrawal Slot / Window Control */}
+                  <div className="p-3.5 rounded-xl bg-[#1D0C0B] border border-[#481B17]">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>⏱️</span> Timed Withdrawal Slot
+                      </label>
+                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                        systemSettings.withdraw_window_ends_at && systemSettings.withdraw_window_ends_at > Date.now()
+                          ? "bg-[#063B2A] text-[#00D884]"
+                          : "bg-[#140807] text-[#A6B8AE]"
+                      }`}>
+                        {systemSettings.withdraw_window_ends_at && systemSettings.withdraw_window_ends_at > Date.now()
+                          ? `Ends ${new Date(systemSettings.withdraw_window_ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                          : "No Active Timer"}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#A6B8AE] mb-2">
+                      Set how many hours to open withdrawals for everyone. Shows a live countdown and auto-locks when time ends (click Save Settings after).
+                    </p>
+                    <div className="flex items-center gap-1.5 mb-2">
+                      {["1", "2", "6", "10"].map((hrs) => (
+                        <button
+                          key={hrs}
+                          type="button"
+                          onClick={() => setSlotHoursInput(hrs)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border ${
+                            slotHoursInput === hrs
+                              ? "bg-[#00D884]/20 text-[#00D884] border-[#00D884]"
+                              : "bg-[#140807] text-[#A6B8AE] border-[#51201B]"
+                          }`}
+                        >
+                          {hrs}h
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0.1"
+                        value={slotHoursInput}
+                        onChange={(e) => setSlotHoursInput(e.target.value)}
+                        className="w-20 bg-[#140807] border border-[#51201B] rounded-lg px-2 py-1 text-xs text-white font-mono font-bold text-center outline-none focus:border-[#00D884]"
+                        placeholder="Hours"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const hrs = Math.max(0.1, parseFloat(slotHoursInput) || 1);
+                          setSystemSettings({
+                            ...systemSettings,
+                            withdrawals_enabled: true,
+                            withdraw_window_ends_at: Date.now() + Math.round(hrs * 3600 * 1000),
+                          });
+                        }}
+                        className="py-2 rounded-lg text-xs font-extrabold border bg-[#00D884] text-[#041A11] border-[#00D884]"
+                      >
+                        ▶ Start {slotHoursInput || "1"}h Slot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSystemSettings({
+                            ...systemSettings,
+                            withdrawals_enabled: false,
+                            withdraw_window_ends_at: null,
+                          })
+                        }
+                        className="py-2 rounded-lg text-xs font-extrabold border bg-[#FF4D55]/20 text-[#FF6B73] border-[#FF4D55]/60"
+                      >
+                        ⏹ Clear &amp; Close Slot
                       </button>
                     </div>
                   </div>

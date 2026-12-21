@@ -319,6 +319,7 @@ export async function POST(req: Request) {
         prize_pool_usdt: body.prize_pool_usdt !== undefined ? Number(body.prize_pool_usdt) : undefined,
         withdrawals_enabled: body.withdrawals_enabled !== undefined ? body.withdrawals_enabled : undefined,
         campaign_withdrawals_enabled: body.campaign_withdrawals_enabled !== undefined ? body.campaign_withdrawals_enabled : undefined,
+        withdraw_window_ends_at: body.withdraw_window_ends_at !== undefined ? (body.withdraw_window_ends_at ? Number(body.withdraw_window_ends_at) : null) : undefined,
         withdraw_paused_message: body.withdraw_paused_message !== undefined ? String(body.withdraw_paused_message) : undefined,
         admin_ton_wallet: body.admin_ton_wallet !== undefined ? String(body.admin_ton_wallet) : undefined,
         admin_evm_wallet: body.admin_evm_wallet !== undefined ? String(body.admin_evm_wallet) : undefined,

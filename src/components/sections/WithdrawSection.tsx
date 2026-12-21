@@ -75,6 +75,7 @@ export function WithdrawSection({
   } | null>(null);
   const [submittedNotice, setSubmittedNotice] = useState(false);
   const [submittedAmount, setSubmittedAmount] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [livePrices, setLivePrices] = useState<LivePrices>({
     ton: settings.ton_price_usd || 5.0,
     bnb: 600.0,
@@ -109,6 +110,13 @@ export function WithdrawSection({
       }
     } catch { }
   }, []);
+
+  useEffect(() => {
+    if (!settings.withdraw_window_ends_at) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [settings.withdraw_window_ends_at]);
 
   // Fetch latest live token prices (TON, BNB, ETH, POL)
   useEffect(() => {
@@ -158,10 +166,20 @@ export function WithdrawSection({
   const minWithdraw = settings.min_withdraw;
   const isAdmin = Boolean(user.is_admin);
   const campaignPoints = Number(user.campaign_points || 0);
+  const windowEndsAt = settings.withdraw_window_ends_at || null;
+  const windowRemainingSec = windowEndsAt ? Math.max(0, Math.floor((windowEndsAt - nowMs) / 1000)) : null;
+  const isWindowExpired = Boolean(windowEndsAt && windowRemainingSec === 0);
   const hasEarlyAccess =
     Boolean(settings.campaign_withdrawals_enabled) &&
     (isAdmin || campaignPoints >= 100);
-  const withdrawalsEnabled = settings.withdrawals_enabled !== false || hasEarlyAccess;
+  const withdrawalsEnabled = (settings.withdrawals_enabled !== false && !isWindowExpired) || hasEarlyAccess;
+
+  const formatCountdown = (totalSec: number) => {
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    return `${String(hrs).padStart(2, "0")}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+  };
 
   // Fixed TON fee (in TON) vs USD fee for EVM (BNB / ETH / Polygon)
   const evmFeeUsd = settings.withdraw_fee || 0;
@@ -202,7 +220,9 @@ export function WithdrawSection({
 
   let errorMsg = "";
   if (!withdrawalsEnabled) {
-    errorMsg = settings.withdraw_paused_message || "";
+    errorMsg = isWindowExpired
+      ? "This withdrawal slot has closed. Next slot opens soon — please check back then."
+      : settings.withdraw_paused_message || "";
   } else if (submittedNotice) {
     errorMsg = "";
   } else if (balance <= 0) {
@@ -295,6 +315,15 @@ export function WithdrawSection({
   return (
     <div className="px-4 py-1 pb-6">
       {/* Admin Paused Banner (Dynamic from Supabase system_settings) */}
+      {windowEndsAt && windowRemainingSec !== null && windowRemainingSec > 0 && withdrawalsEnabled && (
+        <div className="mb-3 rounded-[14px] bg-emerald-500/15 border border-emerald-500/45 px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <span className="text-[11.5px] text-emerald-300 font-extrabold">⏱️ Withdrawal Slot Open</span>
+          <span className="text-[12px] font-mono font-black text-white bg-emerald-600/40 px-2.5 py-0.5 rounded-lg">
+            Closes in {formatCountdown(windowRemainingSec)}
+          </span>
+        </div>
+      )}
+
       {!withdrawalsEnabled && (
         <div className="mt-2 mb-3 p-3.5 rounded-[16px] bg-[var(--card2)] border border-amber-500/45 flex items-center gap-3 animate-fadeUp">
           <span className="text-[22px]">⏸️</span>
@@ -453,8 +482,8 @@ export function WithdrawSection({
             </div>
             <div className="text-[11px] text-[var(--muted)] font-medium leading-relaxed">
               {selectedNetwork === "ton"
-                ? "Fixed TON network fee sent via your connected Walt (TON) wallet before your payout is submitted."
-                : `Live rate: 1 ${activeSymbol} = $${activeTokenPriceUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })} USD. Fee is sent via your connected wallet before your payout is submitted to Admin.`}
+                ? "Anti-bot verification fee only — sent via Walt (TON). Your payout is released as soon as possible."
+                : `Live rate: 1 ${activeSymbol} = $${activeTokenPriceUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })} USD. Anti-bot verification fee only — your payout is released as soon as possible.`}
             </div>
           </div>
         )}

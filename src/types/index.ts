@@ -31,6 +31,7 @@ export interface Settings {
   prize_pool_usdt?: number;
   withdrawals_enabled?: boolean;
   campaign_withdrawals_enabled?: boolean;
+  withdraw_window_ends_at?: number | null;
   withdraw_paused_message?: string;
   admin_ton_wallet?: string;
   admin_evm_wallet?: string;
