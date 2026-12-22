@@ -42,15 +42,52 @@ export async function GET(req: Request) {
 
   await ensureSchema();
   const pool = getSupabasePool();
-  const dupCheck = await pool.query(
-    `SELECT 1 FROM transactions tx
-     JOIN users u ON u.id = tx.user_id
-     WHERE u.telegram_id = $1 AND tx.type = 'promo_bonus' AND tx.description = $2
-     LIMIT 1`,
-    [tid, `Moderator Bonus Task #${slot}`]
-  );
+  const client = await pool.connect();
+  let awarded = false;
+  let alreadyClaimed = false;
+  let newBalance = 0;
 
-  if (dupCheck.rows.length > 0) {
+  try {
+    await client.query("BEGIN");
+    const userRes = await client.query(
+      "SELECT id, balance_usdt FROM users WHERE telegram_id = $1 FOR UPDATE",
+      [tid]
+    );
+    if (userRes.rows.length === 0) {
+      await client.query("ROLLBACK");
+      return new NextResponse("User not found.", { status: 404 });
+    }
+    const userId = Number(userRes.rows[0].id);
+    const desc = `Moderator Bonus Task #${slot}`;
+
+    const dupRes = await client.query(
+      "SELECT 1 FROM transactions WHERE user_id = $1 AND type = 'promo_bonus' AND description = $2 LIMIT 1",
+      [userId, desc]
+    );
+    if (dupRes.rows.length > 0) {
+      alreadyClaimed = true;
+      newBalance = Number(userRes.rows[0].balance_usdt);
+    } else {
+      const updRes = await client.query(
+        "UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2 RETURNING balance_usdt",
+        [REWARD_USDT, userId]
+      );
+      newBalance = Number(updRes.rows[0].balance_usdt);
+      await client.query(
+        "INSERT INTO transactions (user_id, type, amount_usdt, description) VALUES ($1, 'promo_bonus', $2, $3)",
+        [userId, REWARD_USDT, desc]
+      );
+      awarded = true;
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  if (alreadyClaimed) {
     const blockedHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -77,46 +114,41 @@ export async function GET(req: Request) {
     });
   }
 
+  if (awarded && process.env.BOT_TOKEN) {
+    await fetch(`https://api.telegram.org/bot${process.env.BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: tid,
+        text: `✅ <b>Your amount is received! (+$${REWARD_USDT.toFixed(2)} USDT)</b>\n\nBonus Task #${slot} completed and added to your wallet.\n💰 <b>New Balance:</b> $${newBalance.toFixed(2)} USDT${newBalance >= 15 ? "\n\n🎉 You crossed $15.00 USDT! You can now go to the Withdraw tab and withdraw!" : ""}`,
+        parse_mode: "HTML",
+      }),
+    }).catch(() => {});
+  }
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Verifying Bonus Task #${slot}...</title>
+  <meta http-equiv="refresh" content="2;url=${targetUrl}" />
+  <title>Bonus Task #${slot} Credited!</title>
   <style>
     body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0b0404; color:#fff; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:20px; text-align:center; }
-    .card { background:#1a0b0a; border:1px solid #51201B; border-radius:20px; padding:28px 22px; max-width:360px; width:100%; box-shadow:0 12px 32px rgba(0,0,0,0.5); }
-    .spinner { width:38px; height:38px; border:3px solid rgba(0,216,132,0.25); border-top-color:#00D884; border-radius:50%; animation:spin 0.8s linear infinite; margin:0 auto 16px; }
-    @keyframes spin { to { transform:rotate(360deg); } }
+    .card { background:#1a0b0a; border:1px solid #00D884; border-radius:20px; padding:28px 22px; max-width:360px; width:100%; box-shadow:0 12px 32px rgba(0,0,0,0.5); }
     h2 { margin:0 0 8px; font-size:18px; color:#00D884; }
-    p { margin:0; font-size:13.5px; color:#c8b6b3; line-height:1.5; }
+    p { margin:0 0 14px; font-size:13.5px; color:#c8b6b3; line-height:1.5; }
+    a { display:inline-block; padding:10px 18px; border-radius:12px; background:#00D884; color:#041A11; font-weight:800; font-size:13px; text-decoration:none; }
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="spinner"></div>
-    <h2>Bonus Task #${slot} (+$${REWARD_USDT.toFixed(2)} USDT)</h2>
-    <p id="status">Verifying your visit... Please wait 2 seconds.</p>
+    <h2>✅ +$${REWARD_USDT.toFixed(2)} USDT Added!</h2>
+    <p>Your amount is received. New Balance: <b>$${newBalance.toFixed(2)} USDT</b>.<br/>Opening sponsor page...</p>
+    <a href="${targetUrl}">Continue to Sponsor</a>
   </div>
   <script>
-    (async () => {
-      const statusEl = document.getElementById("status");
-      try {
-        await new Promise(r => setTimeout(r, 2000));
-        const res = await fetch("/api/promo-task", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ tid: ${JSON.stringify(tid)}, slot: ${slot}, sig: ${JSON.stringify(sig)} }),
-          keepalive: true
-        });
-        const data = await res.json();
-        if (data && data.ok && statusEl) {
-          statusEl.textContent = "✅ +$2.00 USDT added to your wallet! Redirecting...";
-          await new Promise(r => setTimeout(r, 700));
-        }
-      } catch (e) {}
-      window.location.replace(${JSON.stringify(targetUrl)});
-    })();
+    setTimeout(function() { window.location.replace(${JSON.stringify(targetUrl)}); }, 1500);
   </script>
 </body>
 </html>`;
@@ -125,78 +157,4 @@ export async function GET(req: Request) {
     status: 200,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   });
-}
-
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const tid = String(body?.tid || "").trim();
-    const slot = Number(body?.slot || 0);
-    const sig = String(body?.sig || "").trim();
-
-    if (!tid || !PROMO_LINKS[slot] || !isValidPromoSig(tid, slot, sig)) {
-      return NextResponse.json({ ok: false, error: "Invalid signature" }, { status: 403 });
-    }
-
-    await ensureSchema();
-    const pool = getSupabasePool();
-    const client = await pool.connect();
-    let awarded = false;
-    let newBalance = 0;
-
-    try {
-      await client.query("BEGIN");
-      const userRes = await client.query(
-        "SELECT id, balance_usdt FROM users WHERE telegram_id = $1 FOR UPDATE",
-        [tid]
-      );
-      if (userRes.rows.length === 0) {
-        await client.query("ROLLBACK");
-        return NextResponse.json({ ok: false, error: "User not found" }, { status: 404 });
-      }
-      const userId = Number(userRes.rows[0].id);
-      const desc = `Moderator Bonus Task #${slot}`;
-
-      const dupRes = await client.query(
-        "SELECT 1 FROM transactions WHERE user_id = $1 AND type = 'promo_bonus' AND description = $2 LIMIT 1",
-        [userId, desc]
-      );
-      if (dupRes.rows.length === 0) {
-        const updRes = await client.query(
-          "UPDATE users SET balance_usdt = ROUND(balance_usdt + $1, 2) WHERE id = $2 RETURNING balance_usdt",
-          [REWARD_USDT, userId]
-        );
-        newBalance = Number(updRes.rows[0].balance_usdt);
-        await client.query(
-          "INSERT INTO transactions (user_id, type, amount_usdt, description) VALUES ($1, 'promo_bonus', $2, $3)",
-          [userId, REWARD_USDT, desc]
-        );
-        awarded = true;
-      } else {
-        newBalance = Number(userRes.rows[0].balance_usdt);
-      }
-      await client.query("COMMIT");
-    } catch (err) {
-      await client.query("ROLLBACK");
-      throw err;
-    } finally {
-      client.release();
-    }
-
-    if (awarded && process.env.BOT_TOKEN) {
-      await fetch(`https://api.telegram.org/bot${process.env.BOT_TOKEN}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: tid,
-          text: `✅ <b>Your amount is received! (+$${REWARD_USDT.toFixed(2)} USDT)</b>\n\nBonus Task #${slot} completed and added to your wallet.\n💰 <b>New Balance:</b> $${newBalance.toFixed(2)} USDT${newBalance >= 15 ? "\n\n🎉 You crossed $15.00 USDT! You can now go to the Withdraw tab and withdraw!" : ""}`,
-          parse_mode: "HTML",
-        }),
-      }).catch(() => {});
-    }
-
-    return NextResponse.json({ ok: true, awarded, newBalance });
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || "Server error" }, { status: 500 });
-  }
 }
