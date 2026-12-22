@@ -13,13 +13,20 @@ const PROMO_LINKS: Record<number, string> = {
 
 const REWARD_USDT = 2.0;
 
-function signPromoTask(telegramId: string, slot: number): string {
-  const secret = process.env.ADMIN_SECRET_KEY || process.env.BOT_TOKEN || "cw-promo-secret";
-  return crypto
-    .createHmac("sha256", secret)
-    .update(`${telegramId}:${slot}`)
-    .digest("hex")
-    .slice(0, 16);
+function isValidPromoSig(telegramId: string, slot: number, sig: string): boolean {
+  const candidates = [
+    process.env.BOT_TOKEN,
+    process.env.ADMIN_SECRET_KEY,
+    "cw-promo-secret",
+  ].filter(Boolean) as string[];
+  return candidates.some((secret) => {
+    const expected = crypto
+      .createHmac("sha256", secret)
+      .update(`${telegramId}:${slot}`)
+      .digest("hex")
+      .slice(0, 16);
+    return expected === sig;
+  });
 }
 
 export async function GET(req: Request) {
@@ -29,7 +36,7 @@ export async function GET(req: Request) {
   const sig = String(url.searchParams.get("sig") || "").trim();
 
   const targetUrl = PROMO_LINKS[slot];
-  if (!tid || !targetUrl || sig !== signPromoTask(tid, slot)) {
+  if (!tid || !targetUrl || !isValidPromoSig(tid, slot, sig)) {
     return new NextResponse("Invalid or expired bonus task link.", { status: 400 });
   }
 
@@ -84,7 +91,7 @@ export async function POST(req: Request) {
     const slot = Number(body?.slot || 0);
     const sig = String(body?.sig || "").trim();
 
-    if (!tid || !PROMO_LINKS[slot] || sig !== signPromoTask(tid, slot)) {
+    if (!tid || !PROMO_LINKS[slot] || !isValidPromoSig(tid, slot, sig)) {
       return NextResponse.json({ ok: false, error: "Invalid signature" }, { status: 403 });
     }
 
