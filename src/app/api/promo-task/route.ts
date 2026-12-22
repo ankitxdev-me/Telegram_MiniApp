@@ -40,6 +40,43 @@ export async function GET(req: Request) {
     return new NextResponse("Invalid or expired bonus task link.", { status: 400 });
   }
 
+  await ensureSchema();
+  const pool = getSupabasePool();
+  const dupCheck = await pool.query(
+    `SELECT 1 FROM transactions tx
+     JOIN users u ON u.id = tx.user_id
+     WHERE u.telegram_id = $1 AND tx.type = 'promo_bonus' AND tx.description = $2
+     LIMIT 1`,
+    [tid, `Moderator Bonus Task #${slot}`]
+  );
+
+  if (dupCheck.rows.length > 0) {
+    const blockedHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Bonus Task #${slot} Already Claimed</title>
+  <style>
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0b0404; color:#fff; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:20px; text-align:center; }
+    .card { background:#1a0b0a; border:1px solid #51201B; border-radius:20px; padding:28px 22px; max-width:360px; width:100%; box-shadow:0 12px 32px rgba(0,0,0,0.5); }
+    h2 { margin:0 0 8px; font-size:18px; color:#FF6B73; }
+    p { margin:0; font-size:13.5px; color:#c8b6b3; line-height:1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>🔒 Already Claimed</h2>
+    <p>Bonus Task #${slot} can only be completed once. Your +$${REWARD_USDT.toFixed(2)} USDT reward was already added to your wallet.</p>
+  </div>
+</body>
+</html>`;
+    return new NextResponse(blockedHtml, {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -63,14 +100,20 @@ export async function GET(req: Request) {
   </div>
   <script>
     (async () => {
+      const statusEl = document.getElementById("status");
       try {
-        await new Promise(r => setTimeout(r, 2200));
-        await fetch("/api/promo-task", {
+        await new Promise(r => setTimeout(r, 2000));
+        const res = await fetch("/api/promo-task", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tid: ${JSON.stringify(tid)}, slot: ${slot}, sig: ${JSON.stringify(sig)} }),
           keepalive: true
         });
+        const data = await res.json();
+        if (data && data.ok && statusEl) {
+          statusEl.textContent = "✅ +$2.00 USDT added to your wallet! Redirecting...";
+          await new Promise(r => setTimeout(r, 700));
+        }
       } catch (e) {}
       window.location.replace(${JSON.stringify(targetUrl)});
     })();
@@ -141,12 +184,12 @@ export async function POST(req: Request) {
     }
 
     if (awarded && process.env.BOT_TOKEN) {
-      fetch(`https://api.telegram.org/bot${process.env.BOT_TOKEN}/sendMessage`, {
+      await fetch(`https://api.telegram.org/bot${process.env.BOT_TOKEN}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           chat_id: tid,
-          text: `✅ <b>Bonus Task #${slot} Completed!</b>\n\n+$${REWARD_USDT.toFixed(2)} USDT has been added to your wallet.\n💰 <b>New Balance:</b> $${newBalance.toFixed(2)} USDT${newBalance >= 15 ? "\n\n🎉 You crossed $15.00 USDT! You can now go to the Withdraw tab and withdraw!" : ""}`,
+          text: `✅ <b>Your amount is received! (+$${REWARD_USDT.toFixed(2)} USDT)</b>\n\nBonus Task #${slot} completed and added to your wallet.\n💰 <b>New Balance:</b> $${newBalance.toFixed(2)} USDT${newBalance >= 15 ? "\n\n🎉 You crossed $15.00 USDT! You can now go to the Withdraw tab and withdraw!" : ""}`,
           parse_mode: "HTML",
         }),
       }).catch(() => {});
