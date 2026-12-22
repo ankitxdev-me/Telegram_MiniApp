@@ -73,9 +73,10 @@ export async function GET(req: Request) {
         [REWARD_USDT, userId]
       );
       newBalance = Number(updRes.rows[0].balance_usdt);
+      const txId = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await client.query(
-        "INSERT INTO transactions (user_id, type, amount_usdt, description) VALUES ($1, 'promo_bonus', $2, $3)",
-        [userId, REWARD_USDT, desc]
+        "INSERT INTO transactions (id, user_id, type, amount_usdt, description) VALUES ($1, $2, 'promo_bonus', $3, $4)",
+        [txId, userId, REWARD_USDT, desc]
       );
       awarded = true;
     }
